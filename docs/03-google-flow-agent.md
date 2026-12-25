@@ -49,3 +49,11 @@ dramaforge gen PROJECT -e 1        # 自動收件 → takes/ep01/S03/t01.mp4、�
 - `pip install google-genai`
 - 先跑 `dramaforge providers PROJECT` 確認 `gemini-omni ready`，再用一兩個鏡頭試（`gen --shots S01`），
   確認 9:16、參考圖、下載都正常再整集跑。adapter 依官方文件寫成，尚未用真金鑰驗證過。
+
+## 2026-12-25 實測 Flow 介面
+
+- Flow 現在是「專案 + 媒體庫 + 右側 Flow 代理」的介面，代理本身就能從一句話規劃並生成，和 Flova 很像。
+- 右上 + 選單有：上傳、新收藏、**建立角色**、**新場景**。角色可用 Nano Banana 2 Lite／2.1／3 生成肖像與全身，
+  還能「選取語音」綁定固定聲音，這正好解決角色與聲音一致性；drama-forge 的 `bible.json` 角色直接對應到 Flow 角色。
+- 第一次使用會有歡迎頁（兩個選填勾選框：行銷信、使用者研究）與隱私說明（資料保存 18 個月、人工審查），要使用者本人按「繼續」。
+- 頁面很重，自動化操作常要等 5–10 秒；連續點擊可能沒反應或重複送出，瀏覽器 agent 每一步都要先截圖確認。
