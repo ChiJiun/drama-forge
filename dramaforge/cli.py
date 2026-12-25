@@ -185,18 +185,21 @@ def cmd_refs(a):
         print("  ", out.relative_to(p.root))
 
     for c in p.bible.characters:
-        for view in ("front", "profile", "full body"):
-            out = p.p("refs", f"{c.id}_{view.replace(' ', '')}.png")
-            if out.exists() and not a.force:
-                continue
-            prompt = (f"Character reference sheet, {view} view, plain neutral background, even light. "
-                      f"{c.description} Style: {p.bible.style}. Avoid: {p.bible.negative}")
-            make(prompt, out)
+        # One turnaround sheet per character (front, three-quarter, profile, full body in a
+        # single image) is more self-consistent than separate generations, and costs one card.
+        out = p.p("refs", f"{c.id}_sheet.png")
+        if out.exists() and not a.force:
+            continue
+        prompt = (f"Character turnaround reference sheet of the same person: front close-up, three-quarter "
+                  f"view, side profile and full body, arranged side by side on a plain light-grey background, "
+                  f"even soft light, no text labels. {c.description.rstrip('.')}. "
+                  f"Style: {p.bible.style}. Avoid: {p.bible.negative}")
+        make(prompt, out)
     for loc in p.bible.locations:
         out = p.p("refs", f"{loc.id}_plate.png")
         if out.exists() and not a.force:
             continue
-        prompt = f"Empty location plate, vertical 9:16. {loc.description} Style: {p.bible.style}. Avoid: {p.bible.negative}"
+        prompt = f"Empty location plate, vertical 9:16, no people. {loc.description.rstrip('.')}. Style: {p.bible.style}. Avoid: {p.bible.negative}"
         make(prompt, out)
     if waiting:
         print(f"{waiting} image cards waiting in handoff/ (run `dramaforge flow`, then `flow ingest`, then `refs` again)")

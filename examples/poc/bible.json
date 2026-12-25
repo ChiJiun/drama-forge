@@ -7,9 +7,7 @@
       "name": "阿哲",
       "description": "21-year-old Taiwanese man, short black hair, black thick-rimmed glasses, dark green store vest over a grey hoodie, red string bracelet on left wrist, slim build",
       "ref_images": [
-        "refs/azhe_front.png",
-        "refs/azhe_profile.png",
-        "refs/azhe_fullbody.png"
+        "refs/azhe_sheet.png"
       ],
       "voice": {
         "provider": "mock",
@@ -21,9 +19,7 @@
       "name": "月嬸",
       "description": "Taiwanese woman in her 60s, grey-white hair in a bun, navy floral-print jacket, small jade earrings, calm tired eyes",
       "ref_images": [
-        "refs/yueshen_front.png",
-        "refs/yueshen_profile.png",
-        "refs/yueshen_fullbody.png"
+        "refs/yueshen_sheet.png"
       ],
       "voice": {
         "provider": "mock",
