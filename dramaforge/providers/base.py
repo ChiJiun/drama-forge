@@ -33,12 +33,25 @@ class Capabilities:
     kinds: set[str] = field(default_factory=lambda: {"t2v"})
     native_audio: bool = False
     usd_per_second: dict[str, float] = field(default_factory=dict)  # by resolution
+    # subscription credits (Google Flow): per second by resolution; seconds past
+    # `credits_double_after` cost double (Flow: 11-15 s of a 15 s Omni clip)
+    credits_per_second: dict[str, float] = field(default_factory=dict)
+    credits_double_after: float | None = None
 
     def fit_duration(self, seconds: float) -> float | None:
         for d in self.durations:
             if d + 1e-6 >= seconds:
                 return d
         return None
+
+    def credits(self, seconds: float, resolution: str) -> float | None:
+        rate = self.credits_per_second.get(resolution)
+        if rate is None:
+            return None
+        cut = self.credits_double_after
+        if cut is not None and seconds > cut:
+            return rate * cut + 2 * rate * (seconds - cut)
+        return rate * seconds
 
     def cost(self, seconds: float, resolution: str) -> float | None:
         rate = self.usd_per_second.get(resolution)

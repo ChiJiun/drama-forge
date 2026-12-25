@@ -15,27 +15,46 @@
 - 每次生成都寫進 `log/ledger.jsonl` 與 `log/prompt_log.csv`（含 sha256、估計費用、是否採用），
   比賽要求交過程檔時直接 `archive`。
 
-## 快速開始
+## 快速開始（預設：Google Flow 網頁 + Google AI Pro 額度）
 
 ```bash
 # 需求：Python 3.10+、ffmpeg（含 libass、libx264）、中文字型（建議 Noto Sans TC）
 cp -r examples/demo myshow
 python -m dramaforge validate myshow
-python -m dramaforge refs myshow           # 定裝圖（mock 會產生色塊佔位）
-python -m dramaforge fit myshow -e 1 --apply  # 依配音長度自動拉長鏡頭
-python -m dramaforge plan myshow -e 1      # 每鏡用哪家、估價
-python -m dramaforge board myshow -e 1     # 分鏡審核頁 out/ep01_board.html（給人確認）
-python -m dramaforge gen myshow -e 1       # 逐鏡生成，自動審片、不合格自動重生
-python -m dramaforge flow myshow           # 用 Google Flow 時：工作卡總表 handoff/BATCH.md
-python -m dramaforge build myshow -e 1     # 配音、字幕、混音、輸出 out/ep01_final.mp4
-python -m dramaforge check myshow/out/ep01_final.mp4 myshow
-python -m dramaforge archive myshow        # 過程檔 zip
+python -m dramaforge refs myshow               # 產生定裝圖工作卡
+python -m dramaforge flow myshow               # 寫出 handoff/BATCH.md 與 handoff/AGENT_PROMPT.md
+#   → 你或瀏覽器 agent 照 BATCH.md 在 Flow 生成、直接下載（不用改檔名）
+python -m dramaforge flow myshow ingest --from ~/Downloads
+python -m dramaforge refs myshow               # 收進定裝圖
+python -m dramaforge fit myshow -e 1 --apply   # 依配音長度調整鏡頭秒數
+python -m dramaforge plan myshow -e 1          # 每鏡秒數與 Flow 額度估算
+python -m dramaforge board myshow -e 1         # 分鏡審核頁 out/ep01_board.html
+python -m dramaforge gen myshow -e 1           # 產生鏡頭工作卡 → flow → 下載 → ingest → 再 gen 收件與自動審片
+python -m dramaforge flow myshow upscale -e 1  # 選定的鏡頭免費升級 1080p（10 秒內 0 點）
+python -m dramaforge build myshow -e 1         # 配音、字幕、混音、輸出 out/ep01_final.mp4
+python -m dramaforge archive myshow            # 過程檔 zip
 ```
 
-示範專案 `examples/demo` 是第 1 集〈第一條〉24 鏡、88.5 秒的分鏡（取自參賽計畫裡的方向 A，只是範例，
-故事還沒定）。用 mock 跑完約 40 秒，輸出通過規格檢查。
+### Flow 額度（Google AI Pro）
 
-## 換成真的服務
+Pro 每月 1,000 點，另有每天 50 點，都不能累積到下個月（Google Flow 說明頁，2026-12 讀取）。
+Omni Flash 1.2：360p 每秒 1 點、720p 每秒 3 點，超過 10 秒的部分加倍；10 秒內的片段升級到 1080p 不扣點。
+
+| 做法 | 每集（24 鏡、每鏡平均生成 2 次） | 三集 |
+|---|---|---|
+| 360p 生成 + 免費升級 1080p（預設） | 約 186 點 | 約 560 點 |
+| 直接 720p 生成 | 約 560 點 | 約 1,680 點（超過 Pro 每月額度） |
+
+`plan` 會照你的分鏡算出實際點數；在 `project.json` 填 `flow_credits_available`，它會告訴你夠不夠。
+定裝圖用 Flow 生圖，官方說明頁沒列點數，用之前在 Flow 設定裡看。
+
+離線試跑（不花額度）：把 `project.json` 的 `video_providers`／`image_providers` 改成 `["mock"]`。
+
+## 示範專案
+
+`examples/demo` 是第 1 集〈第一條〉24 鏡、88.5 秒的分鏡（取自參賽計畫裡的方向 A，只是範例，故事還沒定）。改成 mock 跑完約 40 秒，輸出通過規格檢查。
+
+## 改用付費 API（選用）
 
 1. `cp .env.example .env`，填你要用的金鑰，`set -a; . ./.env; set +a`。
 2. `pip install google-genai`（用 Gemini 才需要）。

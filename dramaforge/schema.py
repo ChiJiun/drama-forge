@@ -50,15 +50,19 @@ class ProjectConfig:
     spec: OutputSpec = field(default_factory=OutputSpec)
     # Provider policy: router tries these in order and picks the first that can
     # satisfy a shot, unless a shot pins `provider`.
-    video_providers: list[str] = field(default_factory=lambda: ["mock"])
-    image_providers: list[str] = field(default_factory=lambda: ["mock"])
+    # Default: Google Flow web app on the user's subscription credits (hand-off cards).
+    video_providers: list[str] = field(default_factory=lambda: ["flow"])
+    image_providers: list[str] = field(default_factory=lambda: ["flow"])
     tts_providers: list[str] = field(default_factory=lambda: ["mock"])
     route_strategy: str = "order"  # "order" | "cheapest"
     # Generation quality for takes vs. the final pick (e.g. 360p drafts, 720p finals)
     draft_resolution: str = "360p"
-    final_resolution: str = "720p"
+    final_resolution: str = "360p"  # Flow: generate at 360p (1 credit/s), then free upscale to 1080p
     takes_per_shot: int = 1
     auto_retry: int = 1  # extra generations when a take fails the automatic review
+    expected_retries: float = 1.0  # extra generations per shot assumed by `plan` (re-rolls for quality)
+    flow_credits_available: int | None = None  # credits you can spend before the deadline
+    flow_upscale: str | None = "1080p"  # free Flow upscale for picked takes (<=10 s); None = ffmpeg only
     budget_usd: float | None = None
     # USD per second (video) / per image / per 1k chars (tts); used for cost estimates
     prices: dict[str, float] = field(default_factory=dict)

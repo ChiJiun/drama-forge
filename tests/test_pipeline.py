@@ -22,6 +22,9 @@ class PipelineTest(unittest.TestCase):
         shutil.copytree(DEMO, self.tmp / "demo")
         self.p = Project.load(self.tmp / "demo")
         self.p.config.spec.preset = "veryfast"
+        # the demo defaults to Google Flow hand-off; tests run offline on the mock
+        self.p.config.video_providers = ["mock"]
+        self.p.config.image_providers = ["mock"]
 
     def tearDown(self):
         shutil.rmtree(self.tmp)
@@ -123,6 +126,57 @@ class PipelineTest(unittest.TestCase):
                              log=lambda *_: None)
         self.assertIsNotNone(ep.shots[0].selected_take)
         self.assertIsNone(ep.shots[1].selected_take)
+
+    def test_flow_ingest_from_downloads_and_free_upscale(self):
+        import os
+        import time
+        from dramaforge.flow_batch import flow_status, ingest, load_cards, make_upscale_cards, todo
+        from dramaforge.media import run
+        self.p.config.video_providers = ["flow"]
+        ep = self.p.load_episode(1)
+        ep.shots = ep.shots[:3]
+        quiet = lambda *_: None
+        generate_episode(self.p, ep, resolution="360p", takes=1, log=quiet)
+        st = flow_status(self.p)
+        self.assertEqual(len(st["todo"]), 3)
+        self.assertGreater(st["credits"], 0)
+        self.assertTrue(st["agent"].exists())
+        dl = self.tmp / "Downloads"
+        dl.mkdir()
+
+        def fake_downloads(prefix, size):
+            for i, c in enumerate(todo(load_cards(self.p))):
+                d = c["settings"]["duration_seconds"]
+                f = dl / f"{prefix}{i}.mp4"
+                run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i",
+                     f"testsrc2=s={size}:r=24:d={d}", "-pix_fmt", "yuv420p", str(f)])
+                os.utime(f, (time.time() + i, time.time() + i))
+
+        fake_downloads("Flow_clip_", "384x688")
+        r = ingest(self.p, dl)
+        self.assertEqual([c for _, c in r.matched], ["ep01_S01_t01", "ep01_S02_t01", "ep01_S03_t01"])
+        generate_episode(self.p, ep, resolution="360p", takes=1, log=quiet)
+        self.assertTrue(all(s.selected_take for s in ep.shots))
+        self.assertEqual(len(make_upscale_cards(self.p, [1])), 3)
+        fake_downloads("upscaled_", "1080x1920")
+        ingest(self.p, dl)
+        ep = self.p.load_episode(1)
+        self.assertTrue(ep.shots[0].selected_take.endswith("t01_1080p.mp4"))
+
+    def test_flow_ingest_stops_on_length_mismatch(self):
+        from dramaforge.flow_batch import ingest
+        from dramaforge.media import run
+        self.p.config.video_providers = ["flow"]
+        ep = self.p.load_episode(1)
+        ep.shots = ep.shots[:2]
+        generate_episode(self.p, ep, resolution="360p", takes=1, log=lambda *_: None)
+        dl = self.tmp / "dl"
+        dl.mkdir()
+        run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=s=384x688:r=24:d=12",
+             "-pix_fmt", "yuv420p", str(dl / "wrong.mp4")])
+        r = ingest(self.p, dl)
+        self.assertEqual(r.matched, [])
+        self.assertIsNotNone(r.stopped)
 
     def test_wrap_cjk(self):
         self.assertEqual(wrap_cjk("短句", 14), "短句")

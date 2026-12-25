@@ -30,6 +30,7 @@ class Choice:
     gen_seconds: float | None
     est_cost: float | None
     reasons: list[str]
+    est_credits: float | None = None
 
 
 def _price(project: Project, prov, resolution: str, seconds: float) -> float | None:
@@ -88,7 +89,8 @@ def choose(project: Project, episode: int, shot: Shot, resolution: str,
     else:  # "order": first provider in the list that can do the shot
         ranked.sort()
     _, _, name, fit, cost = ranked[0]
-    return Choice(shot.id, name, fit, cost, reasons)
+    credits = video_provider(name, project.root).caps.credits(fit, resolution)
+    return Choice(shot.id, name, fit, cost, reasons, credits)
 
 
 def plan(project: Project, ep: Episode, resolution: str) -> list[Choice]:

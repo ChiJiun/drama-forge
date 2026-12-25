@@ -2,18 +2,22 @@
   "title": "demo_大夜班守則",
   "language": "zh-Hant",
   "video_providers": [
-    "mock"
+    "flow"
   ],
   "image_providers": [
-    "mock"
+    "flow"
   ],
   "tts_providers": [
     "mock"
   ],
   "route_strategy": "order",
   "draft_resolution": "360p",
-  "final_resolution": "720p",
+  "final_resolution": "360p",
   "takes_per_shot": 1,
-  "budget_usd": 200,
-  "prices": {}
+  "budget_usd": null,
+  "prices": {},
+  "auto_retry": 1,
+  "expected_retries": 1.0,
+  "flow_credits_available": 1600,
+  "flow_upscale": "1080p"
 }

@@ -10,7 +10,7 @@ from pathlib import Path
 from .base import ProviderError
 from .elevenlabs import ElevenLabsTTS
 from .fal_seedance import FalSeedanceVideo
-from .flow_handoff import FlowHandoffVideo
+from .flow_handoff import FlowHandoffImage, FlowHandoffVideo
 from .gemini import GeminiImage, GeminiOmniVideo, GeminiTTS
 from .mock import MockImage, MockTTS, MockVideo
 
@@ -27,8 +27,9 @@ def video_provider(name: str, project_root: Path):
     return table[name]()
 
 
-def image_provider(name: str):
-    table = {"mock": MockImage, "gemini-image": GeminiImage}
+def image_provider(name: str, project_root: Path | None = None):
+    table = {"mock": MockImage, "gemini-image": GeminiImage,
+             "flow": lambda: FlowHandoffImage(project_root or Path("."))}
     if name not in table:
         raise ProviderError(f"unknown image provider {name!r}; known: {sorted(table)}")
     return table[name]()
@@ -42,5 +43,5 @@ def tts_provider(name: str):
 
 
 VIDEO_PROVIDERS = ["mock", "gemini-omni", "seedance-fal", "flow"]
-IMAGE_PROVIDERS = ["mock", "gemini-image"]
+IMAGE_PROVIDERS = ["mock", "gemini-image", "flow"]
 TTS_PROVIDERS = ["mock", "gemini-tts", "elevenlabs"]

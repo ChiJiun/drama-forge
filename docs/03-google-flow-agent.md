@@ -9,10 +9,20 @@ Google Flow 目前**沒有公開 API、金鑰或 SDK**，只有網頁（含在 G
 | **B. 工作卡 + 瀏覽器 agent**（`flow`） | drama-forge 產出工作卡 → agent 在你**自己已登入的 Chrome** 裡開 Flow、貼 prompt、上傳參考圖、下載結果到 `handoff/inbox/` | 用訂閱額度 | 半自動（agent 操作網頁） | Flow 改版會讓操作步驟失效；請先看 Google 的服務條款是否允許自動化操作 |
 | C. 第三方「Flow API」包裝服務 | 用別人的服務驅動你的 Flow 帳號 | 月費 + 訂閱 | 自動 | 非 Google 產品、依賴 Flow 私有後端、要交出帳號權限，不建議 |
 
-**建議：主線用 A（穩、可重現、每次呼叫都有紀錄），B 當作「訂閱額度還有剩時省錢」的模式。**
+**目前採用 B**（使用者決定只用 Google AI Pro 附贈的 Flow 額度，不走付費 API）。A 保留給以後需要全自動時。
 兩條路是同一個模型家族，畫面風格可以混用；申報表照實寫「Google Flow／Gemini API，Omni Flash 1.2」。
 
-## 路線 B 的工作卡流程
+## 路線 B 的工作卡流程（預設）
+
+1. `gen`／`refs` 產生工作卡（影片卡、定裝圖卡），`flow` 把待做的卡依順序寫成 `handoff/BATCH.md`，並寫出
+   `handoff/AGENT_PROMPT.md`（給 Claude in Chrome 等瀏覽器 agent 的操作說明，可以直接貼給它）。
+2. 在 Flow 依序生成、直接下載，**不用改檔名**。
+3. `flow ingest --from ~/Downloads`：檔名含卡名的直接對上；其餘依下載時間對應 BATCH 順序，並核對片長，
+   對不上就停下，不會讓後面整串錯位。只複製，不動你的下載資料夾。
+4. 再跑一次 `gen`／`refs` 收件、自動審片、記帳（含 Flow 點數）。
+5. 選好版本後 `flow upscale`：為 10 秒內的選定鏡頭產生「升級 1080p」卡（0 點），下載後 `ingest` 會自動換成 1080p 版本。
+
+### 舊版說明
 
 ```
 dramaforge gen PROJECT -e 1        # router 選到 flow → 寫 handoff/ep01_S03_t01.md + .json，然後停在這一鏡

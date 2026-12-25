@@ -9,7 +9,9 @@
   dramaforge gen PROJECT -e 1 [--shots S01,S02] [--takes 2] [--final] [--force]
   dramaforge takes PROJECT -e 1                list takes, review notes, selection
   dramaforge board PROJECT -e 1                storyboard review page (HTML) -> out/
-  dramaforge flow PROJECT                      Google Flow cards: pending / inbox / BATCH.md
+  dramaforge flow PROJECT                      Google Flow cards: status, BATCH.md, AGENT_PROMPT.md
+  dramaforge flow PROJECT ingest --from DIR    match downloads to cards (no renaming)
+  dramaforge flow PROJECT upscale [-e 1]       free 1080p upscale cards for picked Flow takes
   dramaforge select PROJECT -e 1 S03 t02 [--trim 0.5]
   dramaforge build PROJECT -e 1 [--fontsdir DIR]  TTS + subtitles + mix + burn-in -> out/
   dramaforge check FILE.mp4 [PROJECT]          contest spec check
@@ -27,7 +29,7 @@ from pathlib import Path
 from .assemble import assemble_episode, check_spec
 from .audio import fit_durations
 from .board import build_board
-from .flow_batch import flow_status
+from .flow_batch import flow_status, ingest, make_upscale_cards
 from .lint import lint_episode
 from .generate import existing_takes, generate_episode
 from .ledger import Ledger
@@ -35,7 +37,7 @@ from .media import MediaError
 from .project import Project
 from .providers import (IMAGE_PROVIDERS, TTS_PROVIDERS, VIDEO_PROVIDERS, image_provider,
                         tts_provider, video_provider)
-from .providers.base import ImageRequest, ProviderError
+from .providers.base import ImageRequest, NotReady, ProviderError
 from .router import plan
 from .schema import OutputSpec, SchemaError, validate_episode
 
@@ -68,7 +70,7 @@ def cmd_validate(a):
 def cmd_providers(a):
     p = Project.load(a.project)
     for kind, names, make in (("video", VIDEO_PROVIDERS, lambda n: video_provider(n, p.root)),
-                              ("image", IMAGE_PROVIDERS, image_provider),
+                              ("image", IMAGE_PROVIDERS, lambda n: image_provider(n, p.root)),
                               ("tts", TTS_PROVIDERS, tts_provider)):
         for n in names:
             prov = make(n)
@@ -102,42 +104,84 @@ def cmd_board(a):
 
 def cmd_flow(a):
     p = Project.load(a.project)
+    if a.action == "ingest":
+        if not a.src:
+            raise SystemExit("flow ingest needs --from <download folder>")
+        r = ingest(p, Path(a.src).expanduser(), dry_run=a.dry_run)
+        for f, c in r.matched:
+            print(f"  {f}  ->  {c}")
+        for f in r.skipped:
+            print(f"  skipped {f}")
+        if r.stopped:
+            print("  STOPPED:", r.stopped)
+        print(f"{len(r.matched)} matched" + (" (dry run, nothing copied)" if a.dry_run else
+                                            "; now run `gen` / `refs` to file them"))
+        return
+    if a.action == "upscale":
+        made = make_upscale_cards(p, _eps(p, a.episode))
+        print(f"{len(made)} upscale cards")
     st = flow_status(p)
     for c in st["cards"]:
-        state = "done" if c["_done"] else ("in inbox" if c["_in_inbox"] else "to do")
-        print(f"  {c['card']:18} {state}")
+        state = "done" if c["_done"] else ("downloaded" if c["_in_inbox"] else "to do")
+        print(f"  {c['card']:24} {c['type']:7} {state}")
     for f in st["stray"]:
         print(f"  ! inbox file matches no card: {f}")
-    print(f"{len(st['pending'])} pending; sheet: {st['batch'].relative_to(p.root)}")
+    print(f"{len(st['todo'])} to do (~{st['credits']:.0f} Flow credits); "
+          f"sheet: {st['batch'].relative_to(p.root)}; agent brief: {st['agent'].relative_to(p.root)}")
 
 
 def cmd_plan(a):
     p = Project.load(a.project)
     res = p.config.final_resolution if a.final else p.config.draft_resolution
     grand = 0.0
+    grand_credits = 0.0
     for n in _eps(p, a.episode):
         ep = p.load_episode(n)
         total = 0.0
-        print(f"ep{n:02d} @ {res}  (x{p.config.takes_per_shot} takes)")
+        credits = 0.0
+        tries = p.config.takes_per_shot + p.config.expected_retries
+        print(f"ep{n:02d} @ {res}  (x{tries:g} generations per shot)")
         for c in plan(p, ep, res):
-            cost = (c.est_cost or 0.0) * p.config.takes_per_shot
+            cost = (c.est_cost or 0.0) * tries
             total += cost
+            cr = (c.est_credits or 0.0) * tries
+            credits += cr
             print(f"  {c.shot:5} {c.provider or '—':13} {c.gen_seconds or 0:>4.0f}s "
                   f"{'$%.2f' % cost if c.est_cost is not None else '  n/a':>7}"
+                  + (f" {cr:5.0f} cr" if c.est_credits is not None else "")
                   + (f"   [{'; '.join(c.reasons)}]" if c.reasons and a.verbose else ""))
-        print(f"  episode estimate ${total:.2f}")
+        print(f"  episode estimate ${total:.2f}" + (f", {credits:.0f} Flow credits" if credits else ""))
         grand += total
+        grand_credits += credits
     if p.config.budget_usd is not None:
         spent = Ledger(p.root).total_cost()
         print(f"budget ${p.config.budget_usd:.2f}, logged so far ${spent:.2f}, this plan ${grand:.2f}")
+    if grand_credits:
+        have = p.config.flow_credits_available
+        print(f"Flow credits for this plan: {grand_credits:.0f}"
+              + (f" of {have} available -> {'OK' if grand_credits <= have else 'NOT ENOUGH'}" if have else ""))
 
 
 def cmd_refs(a):
     p = Project.load(a.project)
     ledger = Ledger(p.root)
-    prov = next((image_provider(n) for n in p.config.image_providers if image_provider(n).available()), None)
+    prov = next((image_provider(n, p.root) for n in p.config.image_providers
+                 if image_provider(n, p.root).available()), None)
     if prov is None:
         raise ProviderError("no image provider available")
+    waiting = 0
+
+    def make(prompt, out):
+        nonlocal waiting
+        try:
+            prov.generate(ImageRequest(prompt=prompt), out)
+        except NotReady:
+            waiting += 1
+            return
+        ledger.record(kind="image", episode=None, shot=None, tool=prov.name, model=prov.model,
+                      prompt=prompt, refs=[], output=out)
+        print("  ", out.relative_to(p.root))
+
     for c in p.bible.characters:
         for view in ("front", "profile", "full body"):
             out = p.p("refs", f"{c.id}_{view.replace(' ', '')}.png")
@@ -145,19 +189,15 @@ def cmd_refs(a):
                 continue
             prompt = (f"Character reference sheet, {view} view, plain neutral background, even light. "
                       f"{c.description} Style: {p.bible.style}. Avoid: {p.bible.negative}")
-            prov.generate(ImageRequest(prompt=prompt), out)
-            ledger.record(kind="image", episode=None, shot=None, tool=prov.name, model=prov.model,
-                          prompt=prompt, refs=[], output=out)
-            print("  ", out.relative_to(p.root))
+            make(prompt, out)
     for loc in p.bible.locations:
         out = p.p("refs", f"{loc.id}_plate.png")
         if out.exists() and not a.force:
             continue
         prompt = f"Empty location plate, vertical 9:16. {loc.description} Style: {p.bible.style}. Avoid: {p.bible.negative}"
-        prov.generate(ImageRequest(prompt=prompt), out)
-        ledger.record(kind="image", episode=None, shot=None, tool=prov.name, model=prov.model,
-                      prompt=prompt, refs=[], output=out)
-        print("  ", out.relative_to(p.root))
+        make(prompt, out)
+    if waiting:
+        print(f"{waiting} image cards waiting in handoff/ (run `dramaforge flow`, then `flow ingest`, then `refs` again)")
     print("Add the sheets you approve to bible.json ref_images.")
 
 
@@ -229,7 +269,9 @@ def cmd_ledger(a):
         secs = sum(r.get("seconds") or 0 for r in rs)
         cost = sum(r.get("cost_usd") or 0 for r in rs)
         used = sum(1 for r in rs if r.get("selected"))
-        print(f"{k:28} calls={len(rs):4} used={used:4} seconds={secs:8.1f} est=${cost:.2f}")
+        cr = sum((r.get("extra") or {}).get("flow_credits") or 0 for r in rs)
+        print(f"{k:28} calls={len(rs):4} used={used:4} seconds={secs:8.1f} est=${cost:.2f}"
+              + (f" flow_credits={cr:.0f}" if cr else ""))
     print(f"total est ${led.total_cost():.2f}  ({led.csv.relative_to(led.root)})")
 
 
@@ -268,7 +310,9 @@ def main(argv: list[str] | None = None) -> None:
     add("providers", cmd_providers)
     sp = add("fit", cmd_fit, ep_required=True); sp.add_argument("--apply", action="store_true")
     add("board", cmd_board, ep=True)
-    add("flow", cmd_flow)
+    sp = add("flow", cmd_flow, ep=True)
+    sp.add_argument("action", nargs="?", choices=["status", "ingest", "upscale"], default="status")
+    sp.add_argument("--from", dest="src"); sp.add_argument("--dry-run", action="store_true")
     sp = add("plan", cmd_plan, ep=True); sp.add_argument("--final", action="store_true"); sp.add_argument("-v", "--verbose", action="store_true")
     sp = add("refs", cmd_refs); sp.add_argument("--force", action="store_true")
     sp = add("gen", cmd_gen, ep=True)
