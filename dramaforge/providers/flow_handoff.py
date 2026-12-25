@@ -125,6 +125,8 @@ class FlowHandoffVideo:
             "",
             "## Attach",
             *([f"- {f['role']}: `{f['path']}`" for f in files] or ["- (nothing)"]),
+            *(["", "If this Flow mode won't take ingredients next to a first frame, attach the first frame only."]
+              if req.first_frame and req.ref_images else []),
             "",
             "## Prompt (paste as-is)",
             "",

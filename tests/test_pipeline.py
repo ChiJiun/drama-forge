@@ -178,6 +178,21 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual(r.matched, [])
         self.assertIsNotNone(r.stopped)
 
+    def test_poc_report_on_poc_example(self):
+        from dramaforge.poc import poc_report
+        shutil.copytree(DEMO.parent / "poc", self.tmp / "poc")
+        p = Project.load(self.tmp / "poc")
+        p.config.video_providers = ["mock"]
+        p.config.spec.preset = "veryfast"
+        ep = p.load_episode(1)
+        generate_episode(p, ep, resolution="360p", takes=1, log=lambda *_: None)
+        m = poc_report(p, ep, log=lambda *_: None)
+        self.assertEqual(m["spec_problems"], [])
+        self.assertEqual(m["continuity"][0]["to"], "P05")
+        self.assertIsNotNone(m["continuity"][0]["ssim"])
+        self.assertEqual(m["lipsync"][0]["shot"], "P02")
+        self.assertTrue((p.root / "out" / "poc_report.html").exists())
+
     def test_wrap_cjk(self):
         self.assertEqual(wrap_cjk("短句", 14), "短句")
         self.assertIn(r"\N", wrap_cjk("這是一個非常非常非常非常非常長的句子需要被換行", 14))

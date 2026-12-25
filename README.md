@@ -79,6 +79,7 @@ Gemini 與 fal 的 adapter 依官方文件寫成，**還沒用真金鑰驗證**�
 - [docs/01-platform-survey.md](docs/01-platform-survey.md)：Flova 運作方式、各家影片／圖片／配音服務比較與選擇
 - [docs/02-architecture.md](docs/02-architecture.md)：架構、分鏡 schema、和 Flova 的對應、預算估算
 - [docs/03-google-flow-agent.md](docs/03-google-flow-agent.md)：Google Flow 沒有 API 時，agent 怎麼接
+- [docs/04-poc.md](docs/04-poc.md)：技術 PoC，6 鏡試拍逐項量測能不能做到 Flova 這類平台的水準
 - [AGENTS.md](AGENTS.md)：給 Claude Code 等 agent 的工作守則
 - [skills/](skills/)：可重用的 prompt 寫法、定裝圖、審片清單
 

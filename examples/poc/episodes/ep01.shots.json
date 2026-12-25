@@ -1,0 +1,129 @@
+{
+  "number": 1,
+  "title": "試拍",
+  "shots": [
+    {
+      "id": "P01",
+      "duration": 3.5,
+      "size": "MS",
+      "location": "store",
+      "characters": [
+        "azhe"
+      ],
+      "action": "Azhe stands behind the counter at night, bored, scrolling his phone",
+      "camera": "static, eye level",
+      "kind": "ref2v",
+      "lines": [],
+      "sfx": "fridge hum, light rain",
+      "keep_native_audio": true,
+      "notes": "基準：角色一致性（中景）"
+    },
+    {
+      "id": "P02",
+      "duration": 4.0,
+      "size": "CU",
+      "location": "store",
+      "characters": [
+        "azhe"
+      ],
+      "action": "Azhe reads a handwritten note and says the line with a smirk",
+      "camera": "slow push-in",
+      "kind": "ref2v",
+      "lines": [
+        {
+          "speaker": "azhe",
+          "text": "三點後不要回答穿紅衣的客人？",
+          "start": 0.4,
+          "mode": "native",
+          "style": "好笑、不以為然"
+        }
+      ],
+      "sfx": "",
+      "keep_native_audio": true,
+      "notes": "基準：口型（中文原生對白）＋角色一致性（特寫）"
+    },
+    {
+      "id": "P03",
+      "duration": 3.0,
+      "size": "INSERT",
+      "location": "store",
+      "characters": [],
+      "action": "a handwritten list of rules taped under the counter, the first line underlined",
+      "camera": "top-down, slow push-in",
+      "kind": "ref2v",
+      "lines": [
+        {
+          "speaker": "narrator",
+          "text": "大夜班守則　第一條",
+          "start": 0.3,
+          "mode": "caption",
+          "style": ""
+        }
+      ],
+      "sfx": "",
+      "keep_native_audio": true,
+      "notes": "基準：畫面字幕與節奏"
+    },
+    {
+      "id": "P04",
+      "duration": 3.5,
+      "size": "MS",
+      "location": "store",
+      "characters": [
+        "yueshen"
+      ],
+      "action": "Yueshen steps out of the storeroom door at the back of the store",
+      "camera": "static",
+      "kind": "ref2v",
+      "lines": [],
+      "sfx": "door creak",
+      "keep_native_audio": true,
+      "notes": "基準：角色一致性（第二個角色）"
+    },
+    {
+      "id": "P05",
+      "duration": 4.0,
+      "size": "MS",
+      "location": "store",
+      "characters": [
+        "yueshen",
+        "azhe"
+      ],
+      "action": "Yueshen walks up to the counter and puts her hand on Azhe's shoulder",
+      "camera": "static",
+      "kind": "ref2v",
+      "lines": [],
+      "sfx": "",
+      "keep_native_audio": true,
+      "notes": "基準：鏡頭接續（延續 P04 最後一格）＋兩人同框一致性",
+      "continue_from": "P04"
+    },
+    {
+      "id": "P06",
+      "duration": 3.5,
+      "size": "OTS",
+      "location": "store",
+      "characters": [
+        "yueshen",
+        "azhe"
+      ],
+      "action": "over Yueshen's shoulder toward Azhe, who looks up at her, worried",
+      "camera": "static",
+      "kind": "ref2v",
+      "lines": [
+        {
+          "speaker": "yueshen",
+          "text": "守則不是給你笑的。",
+          "start": 0.5,
+          "mode": "vo",
+          "style": "低沉、冷"
+        }
+      ],
+      "sfx": "",
+      "keep_native_audio": true,
+      "notes": "基準：配音（背對鏡頭，不必對嘴）"
+    }
+  ],
+  "bgm": null,
+  "bgm_gain_db": -18.0
+}

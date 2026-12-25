@@ -16,6 +16,7 @@
   dramaforge build PROJECT -e 1 [--fontsdir DIR]  TTS + subtitles + mix + burn-in -> out/
   dramaforge check FILE.mp4 [PROJECT]          contest spec check
   dramaforge ledger PROJECT                    totals from the process log
+  dramaforge poc PROJECT [-e 1]                technical PoC report -> out/poc_report.html
   dramaforge archive PROJECT                   zip of process files for the organizer
 """
 from __future__ import annotations
@@ -33,6 +34,7 @@ from .flow_batch import flow_status, ingest, make_upscale_cards
 from .lint import lint_episode
 from .generate import existing_takes, generate_episode
 from .ledger import Ledger
+from .poc import poc_report
 from .media import MediaError
 from .project import Project
 from .providers import (IMAGE_PROVIDERS, TTS_PROVIDERS, VIDEO_PROVIDERS, image_provider,
@@ -252,6 +254,13 @@ def cmd_build(a):
         print("  spec:", "OK" if not issues else "; ".join(issues))
 
 
+def cmd_poc(a):
+    p = Project.load(a.project)
+    m = poc_report(p, p.load_episode(a.episode or 1))
+    print(json.dumps({k: m[k] for k in ("continuity", "lipsync", "speed_cost", "spec_problems")},
+                     ensure_ascii=False, indent=2))
+
+
 def cmd_check(a):
     spec = Project.load(a.project).config.spec if a.project else OutputSpec()
     issues = check_spec(Path(a.file), spec)
@@ -324,6 +333,7 @@ def main(argv: list[str] | None = None) -> None:
     sp = add("build", cmd_build, ep=True); sp.add_argument("--fontsdir"); sp.add_argument("--force", action="store_true")
     sp = sub.add_parser("check"); sp.add_argument("file"); sp.add_argument("project", nargs="?"); sp.set_defaults(fn=cmd_check)
     add("ledger", cmd_ledger)
+    add("poc", cmd_poc, ep=True)
     add("archive", cmd_archive)
 
     a = ap.parse_args(argv)
