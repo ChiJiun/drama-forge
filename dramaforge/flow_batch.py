@@ -155,6 +155,30 @@ class IngestResult:
     stopped: str | None = None
 
 
+def media_kind(f: Path) -> tuple[str, str] | None:
+    """('video'|'image', extension) by suffix, or by probing files that have none
+    (uploads saved under an id, browser downloads without a name)."""
+    ext = f.suffix.lower()
+    if ext in VIDEO_EXT:
+        return "video", ext
+    if ext in IMAGE_EXT:
+        return "image", ext
+    if ext:
+        return None
+    try:
+        from .media import probe
+        info = probe(f)
+    except (MediaError, OSError, ValueError):
+        return None
+    fmt = info.get("format", {}).get("format_name", "")
+    v = next((s for s in info.get("streams", []) if s.get("codec_type") == "video"), None)
+    if v is None:
+        return None
+    if any(k in fmt for k in ("png", "jpeg", "webp", "image2")) or v.get("codec_name") in {"png", "mjpeg", "webp"}:
+        return "image", {"mjpeg": ".jpg", "webp": ".webp"}.get(v.get("codec_name"), ".png")
+    return "video", ".mp4" if "mp4" in fmt else ".mov" if "mov" in fmt else ".webm"
+
+
 def _epoch(ts: str) -> float:
     return time.mktime(time.strptime(ts, "%Y-%m-%d %H:%M:%S"))
 
@@ -169,8 +193,10 @@ def ingest(project: Project, src_dir: Path, *, dry_run: bool = False,
     seen = json.loads(seen_file.read_text(encoding="utf-8")) if seen_file.exists() else {}
     since = min(_epoch(c["created"]) for c in cards) - 60
     files = [f for f in src_dir.iterdir()
-             if f.is_file() and f.suffix.lower() in VIDEO_EXT | IMAGE_EXT
+             if f.is_file() and not f.name.startswith(".")
              and f.stat().st_mtime >= since and seen.get(str(f.resolve())) != f.stat().st_mtime]
+    kinds = {f: media_kind(f) for f in files}
+    files = [f for f in files if kinds[f] is not None]
     files.sort(key=lambda f: f.stat().st_mtime)
     left = list(cards)
 
@@ -179,7 +205,7 @@ def ingest(project: Project, src_dir: Path, *, dry_run: bool = False,
         left.remove(c)
         if dry_run:
             return
-        dst = project.p("handoff", "inbox", f"{c['card']}{f.suffix.lower()}")
+        dst = project.p("handoff", "inbox", f"{c['card']}{kinds[f][1]}")
         shutil.copy2(f, dst)
         seen[str(f.resolve())] = f.stat().st_mtime
 
@@ -191,7 +217,7 @@ def ingest(project: Project, src_dir: Path, *, dry_run: bool = False,
             files.remove(f)
     # 2) download order, type and length must agree
     for f in files:
-        is_img = f.suffix.lower() in IMAGE_EXT
+        is_img = kinds[f][0] == "image"
         want = "image" if is_img else ("video", "upscale")
         c = next((c for c in left if c["type"] in want), None)
         if c is None:

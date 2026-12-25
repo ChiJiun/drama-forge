@@ -1,5 +1,6 @@
 """dramaforge command line.
 
+  dramaforge next PROJECT [-e 1]               what to do next (the agent loop's single entry point)
   dramaforge init PROJECT --title 名稱
   dramaforge validate PROJECT [-e 1]
   dramaforge providers PROJECT                 which providers are usable right now
@@ -35,6 +36,7 @@ from .lint import lint_episode
 from .generate import existing_takes, generate_episode
 from .ledger import Ledger
 from .poc import poc_report
+from .next_step import next_steps
 from .media import MediaError
 from .project import Project
 from .providers import (IMAGE_PROVIDERS, TTS_PROVIDERS, VIDEO_PROVIDERS, image_provider,
@@ -264,6 +266,15 @@ def cmd_poc(a):
                      ensure_ascii=False, indent=2))
 
 
+def cmd_next(a):
+    p = Project.load(a.project)
+    steps = next_steps(p, a.episode)
+    if not steps:
+        print("nothing to do: every episode is built and up to date")
+    for st in steps:
+        print(st)
+
+
 def cmd_check(a):
     spec = Project.load(a.project).config.spec if a.project else OutputSpec()
     issues = check_spec(Path(a.file), spec)
@@ -337,6 +348,7 @@ def main(argv: list[str] | None = None) -> None:
     sp = sub.add_parser("check"); sp.add_argument("file"); sp.add_argument("project", nargs="?"); sp.set_defaults(fn=cmd_check)
     add("ledger", cmd_ledger)
     add("poc", cmd_poc, ep=True)
+    add("next", cmd_next, ep=True)
     add("archive", cmd_archive)
 
     a = ap.parse_args(argv)

@@ -1,6 +1,8 @@
 """End-to-end test with the offline mock providers (needs ffmpeg with libass)."""
 import json
+import os
 import shutil
+import time
 import tempfile
 import unittest
 from pathlib import Path
@@ -192,6 +194,28 @@ class PipelineTest(unittest.TestCase):
         self.assertIsNotNone(m["continuity"][0]["ssim"])
         self.assertEqual(m["lipsync"][0]["shot"], "P02")
         self.assertTrue((p.root / "out" / "poc_report.html").exists())
+
+    def test_next_step_walks_the_flow_pipeline(self):
+        from dramaforge.flow_batch import ingest
+        from dramaforge.media import run
+        from dramaforge.next_step import next_steps
+        shutil.copytree(DEMO.parent / "poc", self.tmp / "poc")
+        p = Project.load(self.tmp / "poc")  # defaults: Flow hand-off
+        self.assertIn("refs", next_steps(p)[0].command)
+        from dramaforge.cli import main
+        main(["refs", str(p.root)])
+        self.assertEqual(next_steps(p)[0].kind, "browser")
+        up = self.tmp / "uploads"
+        up.mkdir()
+        for i in range(3):  # uploads saved under an id, no extension
+            f = up / f"file{i}"
+            run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=gray:s=1376x768:d=1",
+                 "-frames:v", "1", "-f", "image2", str(f)])
+            os.utime(f, (time.time() + i, time.time() + i))
+        self.assertEqual(len(ingest(p, up).matched), 3)
+        self.assertIn("refs", next_steps(p)[0].command)
+        main(["refs", str(p.root)])
+        self.assertIn("gen", next_steps(p)[0].command)
 
     def test_wrap_cjk(self):
         self.assertEqual(wrap_cjk("短句", 14), "短句")
