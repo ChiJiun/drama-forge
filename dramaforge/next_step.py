@@ -19,6 +19,7 @@ from pathlib import Path
 from .flow_batch import load_cards, todo
 from .lint import lint_episode
 from .project import Project
+from .router import choose
 from .schema import validate_episode
 
 
@@ -32,11 +33,40 @@ class Step:
         return f"[{self.kind}] {self.what}" + (f"\n    $ {self.command}" if self.command else "")
 
 
+def _flow_wanted(project: Project, card: dict) -> bool:
+    if card["type"] == "image":
+        return "flow" in project.config.image_providers
+    if card["type"] == "upscale" or "flow" in project.config.video_providers:
+        return True
+    return any(s.provider == "flow" and card["card"].startswith(f"ep{n:02d}_{s.id}_")
+               for n in project.episodes() for s in project.load_episode(n).shots)
+
+
+def _gen_step(project: Project, n: int, shots: list) -> Step:
+    """`gen` as a plain command when it costs nothing, as a human decision when it doesn't."""
+    ids = f"{len(shots)} shots ({', '.join(s.id for s in shots[:6])}{'…' if len(shots) > 6 else ''})"
+    command = f"dramaforge gen {project.root} -e {n}"
+    choices = [choose(project, n, s, project.config.draft_resolution) for s in shots]
+    stuck = [c for c in choices if c.provider is None]
+    if stuck:
+        return Step("human", f"ep{n:02d}: no provider can do {', '.join(c.shot for c in stuck[:6])} "
+                    f"-> {'; '.join(stuck[0].reasons)}", f"dramaforge providers {project.root}")
+    paid = [c for c in choices if c.est_cost != 0]
+    if paid:
+        total = sum(c.est_cost or 0 for c in paid)
+        unknown = sum(c.est_cost is None for c in paid)
+        return Step("human", f"ep{n:02d}: approve paid generation of {ids} with "
+                    f"{', '.join(sorted({c.provider for c in paid}))}, about US${total:.2f} for one take each"
+                    + (f" plus {unknown} shots with no known price" if unknown else "") + "; then run", command)
+    return Step("run", f"ep{n:02d}: generate {ids}", command)
+
+
 def next_steps(project: Project, episode: int | None = None) -> list[Step]:
     P = str(project.root)
     steps: list[Step] = []
     cards = load_cards(project)
-    work = todo(cards)
+    # cards left over from before the project switched away from Flow don't block it
+    work = [c for c in todo(cards) if _flow_wanted(project, c)]
     inbox = [c for c in cards if c["_in_inbox"] and not c["_done"]]
 
     # 0) anything downloaded but not filed yet
@@ -75,13 +105,18 @@ def next_steps(project: Project, episode: int | None = None) -> list[Step]:
             steps.append(Step("human", f"ep{n:02d}: fix the shot list ({len(probs)} problems)",
                               f"dramaforge validate {P} -e {n}"))
             return steps
+        gone = [s.id for s in ep.shots if s.selected_take and not project.resolve(s.selected_take).exists()]
+        if gone:  # e.g. a fresh clone: generated media is not in git
+            steps.append(Step("human", f"ep{n:02d}: selected takes of {', '.join(gone[:6])} are not on this machine; "
+                              "copy the project's takes/ folder here, or regenerate them",
+                              f"dramaforge gen {P} -e {n} --shots {','.join(gone)} --force"))
+            return steps
         if any("run `fit`" in w for w in lint_episode(project, ep)):
             steps.append(Step("run", f"ep{n:02d}: lengthen shots so lines fit", f"dramaforge fit {P} -e {n} --apply"))
             return steps
-        pending = [s.id for s in ep.shots if not s.selected_take]
+        pending = [s for s in ep.shots if not s.selected_take]
         if pending:
-            steps.append(Step("run", f"ep{n:02d}: generate {len(pending)} shots ({', '.join(pending[:6])}"
-                              f"{'…' if len(pending) > 6 else ''})", f"dramaforge gen {P} -e {n}"))
+            steps.append(_gen_step(project, n, pending))
             return steps
         if project.config.flow_upscale:
             need = []

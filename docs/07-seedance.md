@@ -1,0 +1,62 @@
+# 07 把影片模型換成 Seedance
+
+透過 fal.ai 呼叫 ByteDance Seedance，按量付費，和 Google AI Pro 的 Flow 額度無關。
+規格與價格讀自 fal 官方頁（2026-12-26），花錢前請再確認一次。
+
+**狀態：請求格式依官方文件寫成，並用假的 HTTP 回應測過；還沒用真金鑰跑過。第一次請只試一鏡。**
+
+## 怎麼換
+
+1. 到 fal.ai 開帳號取得金鑰，設成環境變數（不要寫進任何檔案）：
+   - PowerShell：`$env:FAL_KEY = "..."`
+   - bash：`export FAL_KEY=...`
+2. 改 `project.json`：
+
+```jsonc
+"video_providers": ["seedance-fal"],
+"draft_resolution": "480p",   // 維持 360p 也可以，會自動往上取該模型有的最低解析度
+"final_resolution": "720p",
+"budget_usd": 10              // 建議一定要設；超過就停，不會送出
+```
+
+3. `python -m dramaforge plan myshow -e 1` 看估價。
+4. `python -m dramaforge gen myshow -e 1 --shots S01` 先試一鏡，滿意再跑整集。
+
+換回 Flow：把 `video_providers` 改回 `["flow"]`。已經選好的 take 都會保留。
+只換某一鏡：在分鏡的那一鏡填 `"provider": "seedance-fal"`。
+
+## 可選版本
+
+| `video_providers` 名稱 | 模型 | 單次長度 | 參考圖 | 480p | 720p | 1080p |
+|---|---|---|---|---|---|---|
+| `seedance-fast-fal` | Seedance 2.0 Fast | 4–15 秒 | 9 | $0.116* | $0.2419 | — |
+| `seedance-fal` | Seedance 2.0 | 4–15 秒 | 9 | $0.145* | $0.3034 | $0.682 |
+| `seedance-2.5-fal` | Seedance 2.5 | 4–30 秒 | 30 | $0.2205 | $0.473 | $1.164 |
+| `seedance-2.6-fal` | Seedance 2.6 | 4–30 秒 | 30 | — | $0.518* | $1.274* |
+
+單位是每秒美元。`*` 是由官方 token 單價換算的估計值，實際以 fal 帳單為準。
+
+整集估算（`examples/demo`，24 鏡、88.5 秒、每鏡平均生成 2 次，用各模型最低解析度）：
+Fast 約 $23、2.0 約 $28、2.5 約 $43、2.6 約 $102（2.6 沒有 480p）。
+
+## 和 Flow 不一樣的地方
+
+- **最短 4 秒**：3 秒的鏡頭會生成並計費 4 秒，剪接時只用前面的部分。
+- **首影格和參考圖不能同時用**：有首影格（含 `continue_from`）時走 image-to-video，只送首影格；
+  臉的一致性靠那一格。新角色在這一鏡才進場時，不要用 `continue_from`。
+- **參考圖會標名字**：prompt 後面自動加 `@Image1 is 阿哲; ...`。
+- **沒有免費升級 1080p**：`build` 會用 ffmpeg 放大到 1080×1920。
+- **付費工作不會重複買**：等待逾時或斷線時，工作編號留在 `takes/.../.tNN.fal-job`，再跑一次 `gen` 會接回同一個工作。
+  例外：中途改了 prompt、秒數或參考圖，會視為新工作重新計費。
+
+## 比賽注意
+
+申報表要列出實際用到的工具與模型。`log/prompt_log.csv` 每一列都有工具和模型名稱，換模型後照它填。
+
+## 來源
+
+- [Seedance 2.0](https://fal.ai/models/bytedance/seedance-2.0/reference-to-video/llms.txt) ·
+  [2.0 Fast](https://fal.ai/models/bytedance/seedance-2.0/fast/reference-to-video/llms.txt) ·
+  [2.5](https://fal.ai/models/bytedance/seedance-2.5/reference-to-video/llms.txt) ·
+  [2.6](https://fal.ai/models/bytedance/seedance-2.6/reference-to-video/llms.txt)
+- [fal queue API](https://fal.ai/docs/documentation/model-apis/inference/queue.md)

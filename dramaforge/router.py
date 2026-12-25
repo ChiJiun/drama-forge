@@ -5,7 +5,7 @@ shot's pinned `provider`) and keeps the ones that:
   * are available (key/SDK present),
   * support the shot kind (t2v / i2v / ref2v / frames2v / extend),
   * can generate at least the shot's length,
-  * accept 9:16 and the requested resolution,
+  * accept 9:16 and the requested resolution (or the next one up they have),
   * can take the shot's number of reference images (or we truncate with a warning).
 Among those it takes the first in the configured order (`route_strategy: "order"`)
 or the cheapest estimate (`route_strategy: "cheapest"`).
@@ -31,6 +31,7 @@ class Choice:
     est_cost: float | None
     reasons: list[str]
     est_credits: float | None = None
+    resolution: str | None = None  # what will actually be requested from the provider
 
 
 def _price(project: Project, prov, resolution: str, seconds: float) -> float | None:
@@ -51,7 +52,7 @@ def choose(project: Project, episode: int, shot: Shot, resolution: str,
     exclude = exclude or set()
     req = build_request(project, episode, shot, resolution)
     reasons: list[str] = []
-    ranked: list[tuple[int, float, str, float, float | None]] = []
+    ranked: list[tuple[int, float, str, float, float | None, str]] = []
     for order, name in enumerate(candidates(project, shot)):
         if name in exclude:
             continue
@@ -70,10 +71,12 @@ def choose(project: Project, episode: int, shot: Shot, resolution: str,
         if "9:16" not in c.aspect_ratios:
             reasons.append(f"{name}: no 9:16")
             continue
-        res = resolution if resolution in c.resolutions else None
+        res = c.fit_resolution(resolution)
         if res is None:
             reasons.append(f"{name}: no {resolution}")
             continue
+        if res != resolution:
+            reasons.append(f"{name}: no {resolution}, using {res}")
         fit = c.fit_duration(req.seconds)
         if fit is None:
             reasons.append(f"{name}: max {max(c.durations)}s < {req.seconds}s")
@@ -81,16 +84,16 @@ def choose(project: Project, episode: int, shot: Shot, resolution: str,
         if len(req.ref_images) > c.max_ref_images:
             reasons.append(f"{name}: {len(req.ref_images)} refs > {c.max_ref_images} (will truncate)")
         cost = _price(project, prov, res, fit)
-        ranked.append((order, cost if cost is not None else 9e9, name, fit, cost))
+        ranked.append((order, cost if cost is not None else 9e9, name, fit, cost, res))
     if not ranked:
         return Choice(shot.id, None, None, None, reasons)
     if project.config.route_strategy == "cheapest":
         ranked.sort(key=lambda r: (r[1], r[0]))
     else:  # "order": first provider in the list that can do the shot
         ranked.sort()
-    _, _, name, fit, cost = ranked[0]
-    credits = video_provider(name, project.root).caps.credits(fit, resolution)
-    return Choice(shot.id, name, fit, cost, reasons, credits)
+    _, _, name, fit, cost, res = ranked[0]
+    credits = video_provider(name, project.root).caps.credits(fit, res)
+    return Choice(shot.id, name, fit, cost, reasons, credits, res)
 
 
 def plan(project: Project, ep: Episode, resolution: str) -> list[Choice]:

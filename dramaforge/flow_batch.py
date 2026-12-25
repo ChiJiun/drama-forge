@@ -277,7 +277,7 @@ def make_upscale_cards(project: Project, episodes: list[int]) -> list[str]:
                 "settings": {"aspect_ratio": "9:16", "duration_seconds": int(round(secs)),
                              "resolution": target_res, "mode": "upscale", "credits": 0},
                 "prompt": meta.get("request", {}).get("prompt", ""), "files": [],
-                "source": s.selected_take, "target": str(target.relative_to(project.root)),
+                "source": s.selected_take, "target": target.relative_to(project.root).as_posix(),
                 "episode": n, "shot": s.id,
             }, [f"# Flow upscale {name}", "", f"Upscale the clip made from card ep{n:02d}_{s.id}_{take.stem} "
                 f"to {target_res} (0 credits up to 10 s) and download it."])

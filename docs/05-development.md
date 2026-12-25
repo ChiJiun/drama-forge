@@ -1,7 +1,7 @@
 # drama-forge 開發說明與接下來的路線
 
 更新：2026-12-26（台灣時間）。Repo：`ChiJiun/drama-forge`（private，main）。
-這份是給你本人和電腦上的 Claude Code 接手用的。比賽規則另見 [06-contest-rules.md](06-contest-rules.md)。
+這份是給你本人和電腦上的 agent（Claude Code、Antigravity 等）接手用的；agent 的規則在 [AGENTS.md](../AGENTS.md)。比賽規則另見 [06-contest-rules.md](06-contest-rules.md)。
 
 ## 1. 這個 repo 是什麼
 
@@ -23,7 +23,7 @@ dramaforge/
   project.py      專案資料夾讀寫
   prompts.py      從 bible + 分鏡組出每鏡 prompt
   router.py       依能力表與價格挑供應商，失敗換下一家
-  providers/      mock | gemini（Omni Flash / 圖片 / TTS）| fal_seedance | elevenlabs | flow_handoff
+  providers/      mock | gemini（Omni Flash / 圖片 / TTS）| fal_seedance（2.0／Fast／2.5／2.6）| elevenlabs | flow_handoff
   generate.py     逐鏡生成、收件、自動審片、自動重生、continue_from 抽首影格
   flow_batch.py   Flow 工作卡（handoff/BATCH.md、AGENT_PROMPT.md）、ingest、upscale 卡、點數估算
   next_step.py    判斷專案目前卡在哪一步，自動決定下一步（next 指令）
@@ -34,10 +34,10 @@ dramaforge/
   lint.py         validate 的提醒（缺參考圖、每角色超過 3 張參考圖、台詞比鏡頭長、特寫用配音）；禁用品牌字由 schema.py 檢查
   ledger.py       log/ledger.jsonl、prompt_log.csv（比賽可能要求的過程檔）
   poc.py          PoC 報告：角色對照表、鏡頭接續 SSIM、對白音量、節奏、速度與點數、規格
-docs/  01 平台調查 · 02 架構 · 03 Flow 怎麼用 agent 接 · 04 PoC · 05 開發說明（本檔）· 06 比賽規則
+docs/  01 平台調查 · 02 架構 · 03 Flow 怎麼用 agent 接 · 04 PoC · 05 開發說明（本檔）· 06 比賽規則 · 07 換成 Seedance
 examples/  demo（24 鏡 88.5 秒範例）· poc（6 鏡 21.5 秒）· reels15（〈跟昨天一樣〉15 秒 3 鏡）· reels15b（〈年終〉15 秒 3 鏡，生成中）
 skills/    prompt 寫法、定裝圖、審片清單
-tests/     python -m unittest discover -s tests -v（目前 16 個全過）
+tests/     python -m unittest discover -s tests -v（Windows 11 + ffmpeg 9.1 全過）
 AGENTS.md  給 agent 的工作守則
 ```
 
@@ -68,6 +68,10 @@ python -m dramaforge archive myshow             # 過程檔 zip
   - 畫面上的文字（守則紙）是亂碼 → 文字一律靠後製字幕或 insert 鏡頭疊字。
   - 原生國語對白與口型沒驗證，需人耳確認；R01 台詞可能在第 5 秒被切。
 - Flow 額度：360p 每秒 1 點、720p 每秒 3 點、超過 10 秒加倍；10 秒內升 1080p 免費。Pro 每月 1,000 點 + 每天 50 點。
+
+- Windows 11：全套測試通過；含空白與中文的路徑下，`demo` 用 mock 從 refs 跑到 archive 正常。
+- Seedance：可用 `video_providers` 一行切換，用假的 HTTP 回應測過，**還沒用真的 FAL_KEY 驗證**。
+- `reels15`、`reels15b` 的影片檔不在 git 裡，新 clone 要先把原機器的 `takes/` 複製過來才能 `build`。
 
 ## 5. 最大的痛點：檔案搬運
 
@@ -107,7 +111,7 @@ Flow 沒有 API，也沒有「存到雲端硬碟」。雲端瀏覽器下載的�
 13. `archive` 打包過程檔，填作品申報表（工具：Google Flow / Omni Flash 1.2、Nano Banana、TTS 工具）。
 
 ### 備案
-- Seedance 2.0（fal.ai）只補對嘴特寫或大動作：720p 約每秒 US$0.30、1080p 約每秒 US$0.68（第三方推算）。
+- Seedance（fal.ai）補對嘴特寫、大動作，或整集替換：2.0 的 720p 每秒 US$0.3034、1080p 每秒 US$0.682（fal 官方頁）。步驟見 [07-seedance.md](07-seedance.md)。
 - Gemini API（Omni Flash 1.2，720p 約每秒 US$0.07）可全自動，但要付費、不能用 Pro 額度。
 
 ## 7. 給 agent 的規則重點

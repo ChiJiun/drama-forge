@@ -54,9 +54,14 @@ def build_prompt(project: Project, shot: Shot) -> str:
 def build_request(project: Project, episode: int, shot: Shot, resolution: str) -> VideoRequest:
     b = project.bible
     refs: list[str] = []
+    labels: list[str] = []
     for cid in shot.characters:
-        refs.extend(b.character(cid).ref_images)
-    refs.extend(b.location(shot.location).ref_images)
+        c = b.character(cid)
+        refs.extend(c.ref_images)
+        labels.extend([c.name] * len(c.ref_images))
+    loc = b.location(shot.location)
+    refs.extend(loc.ref_images)
+    labels.extend([f"the location ({loc.name})"] * len(loc.ref_images))
     gen = shot.gen_seconds or shot.duration
     return VideoRequest(
         episode=episode,
@@ -67,6 +72,7 @@ def build_request(project: Project, episode: int, shot: Shot, resolution: str) -
         resolution=resolution,
         kind=shot.kind,
         ref_images=[str(project.resolve(r)) for r in refs],
+        ref_labels=labels,
         first_frame=str(project.resolve(shot.first_frame)) if shot.first_frame else None,
         last_frame=str(project.resolve(shot.last_frame)) if shot.last_frame else None,
         want_audio=shot.keep_native_audio or any(ln.mode == "native" for ln in shot.lines),

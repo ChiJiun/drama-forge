@@ -78,7 +78,7 @@ def cmd_providers(a):
                               ("tts", TTS_PROVIDERS, tts_provider)):
         for n in names:
             prov = make(n)
-            print(f"{kind:5} {n:13} {'ready' if prov.available() else 'needs key/SDK':14} {prov.model}")
+            print(f"{kind:5} {n:18} {'ready' if prov.available() else 'needs key/SDK':14} {prov.model}")
 
 
 def cmd_fit(a):
@@ -150,7 +150,7 @@ def cmd_plan(a):
             total += cost
             cr = (c.est_credits or 0.0) * tries
             credits += cr
-            print(f"  {c.shot:5} {c.provider or '—':13} {c.gen_seconds or 0:>4.0f}s "
+            print(f"  {c.shot:5} {c.provider or '—':18} {c.resolution or '':5} {c.gen_seconds or 0:>4.0f}s "
                   f"{'$%.2f' % cost if c.est_cost is not None else '  n/a':>7}"
                   + (f" {cr:5.0f} cr" if c.est_credits is not None else "")
                   + (f"   [{'; '.join(c.reasons)}]" if c.reasons and a.verbose else ""))
@@ -240,7 +240,7 @@ def cmd_select(a):
     take = next((t for t in existing_takes(p, ep.number, shot) if t.stem == a.take), None)
     if take is None:
         raise SystemExit(f"no take {a.take} for {a.shot}")
-    shot.selected_take = str(take.relative_to(p.root))
+    shot.selected_take = take.relative_to(p.root).as_posix()
     if a.trim is not None:
         shot.trim_start = a.trim
     p.save_episode(ep)

@@ -16,7 +16,7 @@ from .schema import Episode, OutputSpec
 
 
 def _run(cmd: list[str], cwd: Path | None = None) -> None:
-    proc = subprocess.run(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    proc = subprocess.run(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
     if proc.returncode != 0:
         tail = "\n".join(proc.stderr.strip().splitlines()[-20:])
         raise MediaError(f"ffmpeg failed:\n{tail}")
@@ -135,7 +135,7 @@ def assemble_episode(project: Project, ep: Episode, *, fontsdir: str | None = No
     # 5) mark the takes that made the cut in the process log
     Ledger(project.root).mark_selected(
         {s.selected_take for s in ep.shots if s.selected_take}
-        | {str(c.audio.resolve().relative_to(project.root)) for c in cues if c.audio})
+        | {c.audio.resolve().relative_to(project.root).as_posix() for c in cues if c.audio})
     log(f"  wrote {out.relative_to(project.root)}")
     return out
 

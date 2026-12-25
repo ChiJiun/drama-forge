@@ -52,7 +52,7 @@ class Ledger:
         rel_out = None
         digest = None
         if output is not None and output.exists():
-            rel_out = str(output.resolve().relative_to(self.root))
+            rel_out = output.resolve().relative_to(self.root).as_posix()
             digest = sha256_file(output)
         entry = {
             "ts": time.strftime("%Y-%m-%d %H:%M:%S"),

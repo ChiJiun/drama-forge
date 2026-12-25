@@ -24,6 +24,10 @@ class NotReady(ProviderError):
     """Raised by hand-off providers when the job was queued but no file exists yet."""
 
 
+def _lines(resolution: str) -> int:
+    return 2160 if resolution.lower() == "4k" else int(resolution.rstrip("p"))
+
+
 @dataclass
 class Capabilities:
     durations: list[float]  # allowed generation lengths in seconds (sorted)
@@ -43,6 +47,11 @@ class Capabilities:
             if d + 1e-6 >= seconds:
                 return d
         return None
+
+    def fit_resolution(self, resolution: str) -> str | None:
+        """The requested resolution, or the next one up this provider has (never lower)."""
+        want = _lines(resolution)
+        return min((r for r in self.resolutions if _lines(r) >= want), key=_lines, default=None)
 
     def credits(self, seconds: float, resolution: str) -> float | None:
         rate = self.credits_per_second.get(resolution)
@@ -68,6 +77,7 @@ class VideoRequest:
     resolution: str = "720p"
     kind: str = "t2v"
     ref_images: list[str] = field(default_factory=list)
+    ref_labels: list[str] = field(default_factory=list)  # who/what each ref image shows, same order
     first_frame: str | None = None
     last_frame: str | None = None
     want_audio: bool = True

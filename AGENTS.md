@@ -1,6 +1,10 @@
 # AGENTS.md — 讓 agent 驅動 drama-forge 的守則
 
-這份是給 Claude Code（或任何 coding / browser agent）看的工作手冊。人也可以照著做。
+這份是給 Claude Code、Antigravity（或任何 coding / browser agent）看的工作手冊。人也可以照著做。
+Antigravity 直接讀這個檔，Claude Code 透過 `CLAUDE.md` 匯入；規則只改這裡，不要各寫一份。
+
+- 要**製作短劇**：從「你的角色」往下看。
+- 要**改這個 repo 的程式**：看最後的「開發這個 repo」。
 
 ## 你的角色
 
@@ -11,7 +15,7 @@
 
 不確定下一步時，跑 `dramaforge next PROJECT`。它只讀不寫，依專案狀態回傳下一步：
 `[run]` 是直接執行的指令，`[browser]` 是到 Google Flow 照 `handoff/BATCH.md` 生成並下載，
-`[human]` 是要使用者決定或修改的事。做完一步再跑一次，直到它說 nothing to do。
+`[human]` 是要使用者決定或修改的事（包含付費生成前的同意，會附上估價）。做完一步再跑一次，直到它說 nothing to do。
 
 ## 工作迴圈（一集）
 
@@ -47,8 +51,35 @@
 - 第一次用 Flow 會出現歡迎與隱私說明（資料保存、人工審查員可能查看），那是使用者本人要看過並按「繼續」的步驟，agent 不代按。
 - 下載的檔案不論在下載資料夾或使用者上傳到對話（沒有副檔名也可以），都用 `flow ingest --from <資料夾>` 收件。
 
+## 換影片模型（Flow ↔ Seedance）
+
+改 `project.json` 的 `video_providers` 就好，分鏡、bible、prompt 都不用動；只換某一鏡則在分鏡填 `provider`。
+可用名稱看 `dramaforge providers PROJECT`，Seedance 各版本的差異與價格見 `docs/07-seedance.md`。
+換之前先跑 `plan` 給使用者看估價。同一集盡量不混用模型，臉和色調會跑掉。
+
 ## 安全與規則
 
 - API 金鑰只放環境變數（`.env` 不進 git），不要寫進任何檔案或 log。
 - 比賽規則：畫面不能有浮水印、帳號、連結、QR Code、未授權品牌；13+ 分級；用真人肖像或聲音要本人書面同意。
 - 不要替使用者註冊、登入、上傳參賽作品或勾同意條款，那些是使用者本人的步驟。
+
+## 開發這個 repo
+
+接手順序：`docs/05-development.md`（現況與待辦）→ `docs/02-architecture.md`（設計決定）→ 要改的模組。
+
+- 環境：Python 3.10+（執行期只用標準函式庫）、PATH 上有 ffmpeg / ffprobe（含 libass、libx264）、Noto Sans TC。
+- 測試：`python -m unittest discover -s tests`，約 2–3 分鐘，不需要金鑰、不花錢。沒有 ffmpeg 時大部分測試會失敗。
+- 測試不可以打真的付費 API；要用真金鑰試，先取得使用者同意，而且只試一鏡。
+- 生成的影音不在 git 裡。新 clone 的專案若分鏡已有 `selected_take`，`next` 會提示檔案不在這台機器。
+- 寫進專案檔的路徑用相對路徑加 `as_posix()`，Windows 和 Linux 的 agent 才能接手同一個專案。
+
+新增影片供應商：
+1. 在 `dramaforge/providers/` 寫一個 class：`name`、`model`、`caps`（`Capabilities`）、`available()`、`generate(req, out)`。
+   Seedance 出新版本時不用寫 class，在 `fal_seedance.py` 的 `VERSIONS` 加一列。
+2. 在 `providers/__init__.py` 註冊名稱。router、`plan`、`next`、ledger 只看 `caps`，不用改。
+3. `usd_per_second` 一定要填；沒有單價時，設了 `budget_usd` 的專案會拒絕生成。
+4. 失敗丟 `ProviderError`（換下一家）；工作已送出但還沒拿到檔案丟 `NotReady`（留著下次再收，不重複付費）。
+5. 仿照 `tests/test_seedance.py`，把 HTTP 換成假的來測。
+
+做完一段就更新 `docs/05-development.md` 的現況與待辦，下一個 agent 才接得上。
+commit / PR 不留 AI 署名。

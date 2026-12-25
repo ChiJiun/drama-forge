@@ -102,8 +102,8 @@
 - 全部走 Gemini API 的 Omni Flash 1.2、720p：約 **US$140**（每秒 US$0.07）。
 - 先用 360p 草稿試構圖、只把選定的鏡頭用 720p 重生，可以再省一截（360p 費率以官方價目為準）。
 - 全部走 Flow 網頁：用 Google AI 訂閱的額度，不另外按秒付費，但每一鏡要有人或瀏覽器 agent 操作。
-- Seedance 只補少數難鏡頭；按 token 計費，實際金額以 fal 帳單為準，可在 `project.json` 的
-  `prices` 填 `"seedance-fal:720p": 每秒美元` 讓 `plan` 一起估。
+- Seedance 可補少數難鏡頭，也可整集替換；各版本已內建估計單價，實際金額以 fal 帳單為準。
+  見 [07-seedance.md](07-seedance.md)。
 
 `plan` 會依目前設定印出每鏡的供應商與估價；`ledger` 印出已花費的估計值。
 設了 `budget_usd` 後，`gen` 在「已記錄花費 + 這一次估價」會超過上限時停下，不呼叫供應商。

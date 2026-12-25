@@ -9,6 +9,7 @@ from pathlib import Path
 
 from .base import ProviderError
 from .elevenlabs import ElevenLabsTTS
+from .fal_seedance import VERSIONS as SEEDANCE_VERSIONS
 from .fal_seedance import FalSeedanceVideo
 from .flow_handoff import FlowHandoffImage, FlowHandoffVideo
 from .gemini import GeminiImage, GeminiOmniVideo, GeminiTTS
@@ -19,8 +20,8 @@ def video_provider(name: str, project_root: Path):
     table = {
         "mock": MockVideo,
         "gemini-omni": GeminiOmniVideo,
-        "seedance-fal": FalSeedanceVideo,
         "flow": lambda: FlowHandoffVideo(project_root),
+        **{n: (lambda n=n: FalSeedanceVideo(n)) for n in SEEDANCE_VERSIONS},
     }
     if name not in table:
         raise ProviderError(f"unknown video provider {name!r}; known: {sorted(table)}")
@@ -42,6 +43,6 @@ def tts_provider(name: str):
     return table[name]()
 
 
-VIDEO_PROVIDERS = ["mock", "gemini-omni", "seedance-fal", "flow"]
+VIDEO_PROVIDERS = ["mock", "gemini-omni", *SEEDANCE_VERSIONS, "flow"]
 IMAGE_PROVIDERS = ["mock", "gemini-image", "flow"]
 TTS_PROVIDERS = ["mock", "gemini-tts", "elevenlabs"]
