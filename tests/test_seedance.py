@@ -36,10 +36,13 @@ class FakeFal:
         self.status = {"status": "COMPLETED"}
         self.result = {"video": {"url": "https://cdn/x.mp4"}, "seed": 7}
         self.download_error = None
+        self.submit_error = None
 
     def req(self, url, body=None):
         if body is not None:
             self.submits.append((url, body))
+            if self.submit_error:
+                raise self.submit_error
             return {"request_id": "r1", "status_url": Q + "/status", "response_url": Q}
         answer = self.status if url.endswith("/status") else self.result
         if isinstance(answer, Exception):
@@ -73,6 +76,14 @@ class SeedanceTest(unittest.TestCase):
 
     def req(self, **kw):
         return VideoRequest(episode=1, shot_id="S01", prompt="P", seconds=4, resolution="720p", **kw)
+
+    def gen(self, *shots):
+        generate_episode(self.p, self.ep, resolution="360p", takes=1, only=list(shots) or None, log=QUIET)
+
+    def clip(self):
+        f = self.tmp / "src.mp4"
+        MockVideo().generate(VideoRequest(episode=1, shot_id="X", prompt="x", seconds=6), f)
+        return f.read_bytes()
 
     def image(self, name):
         f = self.tmp / name
@@ -112,6 +123,8 @@ class SeedanceTest(unittest.TestCase):
         self.assertIn("image_url", body)
         self.assertIn("end_image_url", body)
         self.assertNotIn("image_urls", body)
+        self.assertEqual(body["aspect_ratio"], "auto")  # the only value 2.5/2.6 accept here
+        self.assertEqual(build_call(VERSIONS["seedance-fal"], self.req(first_frame=a))[1]["aspect_ratio"], "9:16")
 
     def test_key_is_only_sent_to_fal(self):
         with self.assertRaises(ProviderError):
@@ -140,16 +153,66 @@ class SeedanceTest(unittest.TestCase):
                     FalSeedanceVideo().generate(self.req(), self.tmp / "t01.mp4")
         self.assertEqual(len(fal.submits), 1)
 
-    def test_changed_request_is_a_new_job(self):
-        fal, out = FakeFal(), self.tmp / "t01.mp4"
+    def test_unclear_submit_never_falls_through_to_another_paid_provider(self):
+        self.p.config.video_providers = ["seedance-fal", "seedance-2.5-fal"]
+        fal = FakeFal()
+        for error in (TimeoutError("read"), urllib.error.HTTPError(Q, 502, "x", None, io.BytesIO(b""))):
+            fal.submit_error = error
+            with fal.patch():
+                for _ in range(2):  # the second run must not submit again either
+                    self.gen("P01")
+        self.assertEqual(len(fal.submits), 1)
+        self.assertEqual(next_steps(self.p)[0].kind, "human")
+
+    def test_rejected_submit_falls_back(self):
+        self.p.config.video_providers = ["seedance-fal", "seedance-2.5-fal"]
+        fal = FakeFal()
+        fal.submit_error = urllib.error.HTTPError(Q, 422, "x", None, io.BytesIO(b"bad"))
+        with fal.patch():
+            self.gen("P01")
+        self.assertEqual(len(fal.submits), 2)
+        self.assertEqual(list(self.p.root.rglob(".*.fal-job")), [])
+
+    def test_local_write_error_keeps_the_paid_job(self):
+        self.p.config.video_providers = ["seedance-fal", "seedance-2.5-fal"]
+        fal = FakeFal(self.clip())
+        with fal.patch():
+            with mock.patch.object(Path, "write_bytes", side_effect=PermissionError("locked")):
+                self.gen("P01")
+            self.assertIsNone(self.ep.shots[0].selected_take)
+            self.gen("P01")
+        self.assertEqual(len(fal.submits), 1)
+        self.assertIsNotNone(self.ep.shots[0].selected_take)
+
+    def test_lost_and_corrupt_jobs_go_to_a_human(self):
+        fal = FakeFal()
+        fal.result = urllib.error.HTTPError(Q, 410, "x", None, io.BytesIO(b""))
+        with fal.patch():
+            self.gen("P01")
+            step = next_steps(self.p)[0]
+            self.assertEqual(step.kind, "human")
+            self.assertIn("can't be collected", step.what)
+            job = next(self.p.root.rglob(".*.fal-job"))
+            job.write_text("", encoding="utf-8")
+            logged = []
+            generate_episode(self.p, self.ep, resolution="360p", takes=1, only=["P01"], log=logged.append)
+        self.assertIn(job.name, " ".join(logged))
+        self.assertEqual(len(fal.submits), 1)
+
+    def test_changed_settings_collect_without_selecting_or_paying(self):
+        fal = FakeFal(self.clip())
         fal.download_error = TimeoutError("slow")
         with fal.patch():
-            for seconds in (4, 5):
-                r = self.req()
-                r.seconds = seconds
-                with self.assertRaises(NotReady):
-                    FalSeedanceVideo().generate(r, out)
+            self.gen("P01")
+            fal.download_error = None
+            self.ep.shots[0].action = "something else"
+            self.gen("P01")
+            self.assertEqual(len(fal.submits), 1)
+            self.assertIsNone(self.ep.shots[0].selected_take)
+            self.assertTrue((self.p.root / "takes/ep01/P01/t01.mp4").exists())
+            self.gen("P01")
         self.assertEqual(len(fal.submits), 2)
+        self.assertEqual(self.ep.shots[0].selected_take, "takes/ep01/P01/t02.mp4")
 
     def test_failed_job_is_dropped(self):
         blocked = urllib.error.HTTPError(Q, 422, "x", None, io.BytesIO(b"content policy"))
@@ -169,6 +232,24 @@ class SeedanceTest(unittest.TestCase):
         with fal.patch(), self.assertRaises(BudgetExceeded):
             generate_episode(self.p, self.ep, resolution="360p", takes=1, log=QUIET)
         self.assertEqual(fal.submits, [])
+
+    def test_submitted_jobs_count_against_the_budget_and_can_be_collected(self):
+        self.p.config.budget_usd = 1.0
+        fal = FakeFal(self.clip())
+        fal.download_error = TimeoutError("slow")
+        with fal.patch():
+            with self.assertRaises(BudgetExceeded):
+                self.gen()
+            n = len(fal.submits)
+            self.assertLessEqual(sum(0.145 * int(b["duration"]) for _, b in fal.submits), 1.0)
+            fal.download_error = None
+            step = next_steps(self.p)[0]
+            self.assertEqual(step.kind, "run")
+            self.assertIn("no new charge", step.what)
+            self.p.config.budget_usd = 0.0  # already paid for, so the budget can't block collecting
+            self.gen("P01")
+        self.assertEqual(len(fal.submits), n)
+        self.assertIsNotNone(self.ep.shots[0].selected_take)
 
     def test_budget_with_unknown_price_stops(self):
         self.p.config.budget_usd = 100
@@ -198,6 +279,26 @@ class SeedanceTest(unittest.TestCase):
         self.p.save_episode(self.ep)
         self.assertEqual(next_steps(self.p)[0].kind, "browser")
 
+    def test_flow_clip_in_inbox_never_leads_to_unapproved_spending(self):
+        self.p.config.video_providers = ["flow"]
+        self.gen("P01")
+        (self.p.root / "handoff/inbox/ep01_P01_t01.mp4").write_bytes(b"x")
+        self.ep.shots[1].provider = "seedance-fal"
+        self.p.save_episode(self.ep)
+        step = next_steps(self.p)[0]
+        self.assertEqual(step.kind, "run")
+        self.assertTrue(step.command.endswith("--shots P01"))
+        self.p.config.video_providers = ["seedance-fal"]
+        self.assertEqual(next_steps(self.p)[0].kind, "human")
+
+    def test_one_impossible_shot_does_not_hold_up_the_rest(self):
+        self.p.config.video_providers = ["flow"]
+        self.ep.shots[0].kind = "still"
+        self.p.save_episode(self.ep)
+        step = next_steps(self.p)[0]
+        self.assertEqual(step.kind, "run")
+        self.assertNotIn("P01", step.command)
+
     def test_next_reports_selected_takes_missing_from_this_machine(self):
         self.ep.shots[0].selected_take = "takes/ep01/P01/t01.mp4"
         self.p.save_episode(self.ep)
@@ -220,6 +321,9 @@ class SeedanceTest(unittest.TestCase):
         self.assertEqual(row["tool"], "seedance-fal")
         self.assertEqual(row["model"], "bytedance/seedance-2.0/reference-to-video")
         self.assertGreater(row["cost_usd"], 0)
+        self.assertIn("@Image1 is", row["prompt"])
+        last = json.loads((self.p.root / "log/ledger.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+        self.assertEqual([Path(r).name for r in last["refs"]], ["ep01_P04_t01_out.png"])
         self.assertEqual(row["output"], "takes/ep01/P01/t01.mp4")
 
 

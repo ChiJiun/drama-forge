@@ -24,7 +24,7 @@ class NotReady(ProviderError):
     """Raised by hand-off providers when the job was queued but no file exists yet."""
 
 
-def _lines(resolution: str) -> int:
+def resolution_lines(resolution: str) -> int:
     return 2160 if resolution.lower() == "4k" else int(resolution.rstrip("p"))
 
 
@@ -50,8 +50,8 @@ class Capabilities:
 
     def fit_resolution(self, resolution: str) -> str | None:
         """The requested resolution, or the next one up this provider has (never lower)."""
-        want = _lines(resolution)
-        return min((r for r in self.resolutions if _lines(r) >= want), key=_lines, default=None)
+        want = resolution_lines(resolution)
+        return min((r for r in self.resolutions if resolution_lines(r) >= want), key=resolution_lines, default=None)
 
     def credits(self, seconds: float, resolution: str) -> float | None:
         rate = self.credits_per_second.get(resolution)
@@ -92,6 +92,9 @@ class VideoResult:
     seconds: float
     cost_usd: float | None = None
     raw: dict = field(default_factory=dict)
+    # what really went out, when the adapter changed or left out part of the request (for the ledger)
+    sent_prompt: str | None = None
+    sent_refs: list[str] | None = None
 
 
 @dataclass

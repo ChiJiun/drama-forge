@@ -55,7 +55,7 @@ Antigravity 直接讀這個檔，Claude Code 透過 `CLAUDE.md` 匯入；規則�
 
 改 `project.json` 的 `video_providers` 就好，分鏡、bible、prompt 都不用動；只換某一鏡則在分鏡填 `provider`。
 可用名稱看 `dramaforge providers PROJECT`，Seedance 各版本的差異與價格見 `docs/07-seedance.md`。
-換之前先跑 `plan` 給使用者看估價。同一集盡量不混用模型，臉和色調會跑掉。
+換之前先跑 `plan` 給使用者看估價。`.fal-job` 是已付費的工作紀錄，不要自己刪。同一集盡量不混用模型，臉和色調會跑掉。
 
 ## 安全與規則
 
@@ -79,6 +79,7 @@ Antigravity 直接讀這個檔，Claude Code 透過 `CLAUDE.md` 匯入；規則�
 2. 在 `providers/__init__.py` 註冊名稱。router、`plan`、`next`、ledger 只看 `caps`，不用改。
 3. `usd_per_second` 一定要填；沒有單價時，設了 `budget_usd` 的專案會拒絕生成。
 4. 失敗丟 `ProviderError`（換下一家）；工作已送出但還沒拿到檔案丟 `NotReady`（留著下次再收，不重複付費）。
+   付費 API 要在送出**前**就留下工作紀錄，送出結果不明時丟 `NotReady`，不可以換下一家；做法照 `fal_seedance.py`。
 5. 仿照 `tests/test_seedance.py`，把 HTTP 換成假的來測。
 
 做完一段就更新 `docs/05-development.md` 的現況與待辦，下一個 agent 才接得上。

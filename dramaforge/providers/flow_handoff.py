@@ -97,7 +97,10 @@ class FlowHandoffVideo:
         got = _take_from_inbox(self.inbox, name, VIDEO_EXT)
         if got is not None:
             dst = out.with_suffix(got.suffix)
-            shutil.move(str(got), dst)
+            try:
+                shutil.move(str(got), dst)
+            except OSError as e:  # file still open: wait, don't fall through to a paid provider
+                raise NotReady(f"can't move {got.name} yet ({e}); close it and run `gen` again") from e
             return VideoResult(path=dst, model=self.model, seconds=req.seconds, cost_usd=0.0,
                                raw={"ingested_from": got.relative_to(self.root).as_posix(),
                                     "flow_credits": self.caps.credits(req.seconds, req.resolution)})

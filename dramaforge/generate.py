@@ -10,7 +10,8 @@ from .media import MediaError, analyze, extract_frame, letterbox, summary
 from .project import Project
 from .prompts import build_request
 from .providers import video_provider
-from .providers.base import NotReady, ProviderError
+from .providers.base import NotReady, ProviderError, VideoRequest, VideoResult, resolution_lines
+from .providers.fal_seedance import job_path, read_job
 from .router import choose
 from .schema import Episode, Shot
 
@@ -88,6 +89,96 @@ def continuity_frame(project: Project, ep: Episode, shot: Shot) -> Path | None:
     return dst
 
 
+def open_job(project: Project, ep: int, shot: Shot) -> dict | None:
+    """The paid job submitted for this shot's next take and not collected yet."""
+    f = job_path(next_take_path(project, ep, shot))
+    return read_job(f) if f.exists() else None
+
+
+def committed_cost(project: Project) -> float:
+    """Money in submitted jobs that the ledger doesn't know about yet."""
+    total = 0.0
+    for f in project.p("takes").rglob(".*.fal-job"):
+        job = read_job(f)
+        total += _job_cost(project, job) or 0.0
+    return total
+
+
+def _job_cost(project: Project, job: dict) -> float | None:
+    req = job.get("request", {})
+    rate = project.config.prices.get(f"{job.get('provider')}:{req.get('resolution')}")
+    return round(rate * req["seconds"], 4) if rate is not None else job.get("cost_usd")
+
+
+def _provider_request(project: Project, ep: Episode, shot: Shot, prov, resolution: str,
+                      seconds: float | None, cont: Path | None) -> VideoRequest:
+    req = build_request(project, ep.number, shot, resolution)
+    req.seconds = seconds or req.seconds
+    if cont is not None:
+        req.first_frame = str(cont)
+        req.prompt = "Continue seamlessly from the provided first frame (same framing, light and wardrobe). " + req.prompt
+        if req.kind in {"t2v", "ref2v"}:
+            req.kind = "i2v" if "i2v" in prov.caps.kinds else req.kind
+    req.ref_images = req.ref_images[: prov.caps.max_ref_images]
+    req.ref_labels = req.ref_labels[: prov.caps.max_ref_images]
+    return req
+
+
+def _file_take(project: Project, ep: Episode, shot: Shot, provider: str, req: VideoRequest,
+               res: VideoResult, cost: float | None, ledger: Ledger, log) -> list[str]:
+    """Review a new take, write its sidecar and ledger row; returns the blocking issues."""
+    issues, warnings = review_take(res.path, shot)
+    sidecar = {"provider": provider, "model": res.model, "request": asdict(req),
+               "cost_usd": cost, "review": issues, "warnings": warnings, "raw": res.raw}
+    res.path.with_suffix(".json").write_text(json.dumps(sidecar, ensure_ascii=False, indent=2) + "\n",
+                                             encoding="utf-8")
+    ledger.record(kind="video", episode=ep.number, shot=shot.id, tool=provider, model=res.model,
+                  prompt=res.sent_prompt if res.sent_prompt is not None else req.prompt,
+                  refs=res.sent_refs if res.sent_refs is not None else req.ref_images,
+                  output=res.path, seconds=res.seconds, cost_usd=cost,
+                  request={k: v for k, v in asdict(req).items() if k != "prompt"},
+                  extra={"review": issues, "warnings": warnings, **res.raw})
+    notes = issues + [f"warn: {w}" for w in warnings]
+    log(f"  {shot.id}: {provider} -> {res.path.name}{' (' + '; '.join(notes) + ')' if notes else ''}")
+    return issues
+
+
+def _select(project: Project, shot: Shot, path: Path, reselect: bool) -> None:
+    shot.selected_take = path.relative_to(project.root).as_posix()
+    shot.trim_start = 0.0 if reselect else shot.trim_start
+
+
+def collect_open_job(project: Project, ep: Episode, shot: Shot, job: dict, *, resolution: str,
+                     ledger: Ledger, reselect: bool, cont: Path | None, log) -> list[Path]:
+    """Fetch the shot's already paid job. Never spends: a bad or outdated result is filed
+    and left unselected, and the next `gen` starts a new generation."""
+    out = next_take_path(project, ep.number, shot)
+    prov = video_provider(job.get("provider") or "seedance-fal", project.root)
+    try:
+        res = prov.collect(out)
+    except NotReady as e:
+        log(f"  {shot.id}: {e}")
+        return []
+    except ProviderError as e:
+        log(f"  {shot.id}: {e}; run `gen` again for a new generation")
+        ledger.record(kind="video-error", episode=ep.number, shot=shot.id, tool=prov.name, model=job["model"],
+                      prompt=job["sent_prompt"], refs=job["sent_refs"], output=None,
+                      seconds=job["request"]["seconds"], extra={"error": str(e)[:500]})
+        return []
+    req = VideoRequest(**job["request"])
+    issues = _file_take(project, ep, shot, prov.name, req, res, _job_cost(project, job), ledger, log)
+    now = _provider_request(project, ep, shot, prov, req.resolution, None, cont)
+    now.seconds = prov.caps.fit_duration(now.seconds) or now.seconds
+    outdated = any(getattr(now, k) != getattr(req, k)
+                   for k in ("prompt", "seconds", "first_frame", "last_frame", "ref_images")) \
+        or resolution_lines(req.resolution) < resolution_lines(prov.caps.fit_resolution(resolution) or resolution)
+    if outdated:
+        log(f"  {shot.id}: {out.name} was made from earlier settings; kept but not selected (`select` to use it)")
+    elif not issues and (shot.selected_take is None or reselect):
+        _select(project, shot, res.path, reselect)
+    return [res.path]
+
+
 def generate_shot(project: Project, ep: Episode, shot: Shot, *, resolution: str,
                   takes: int, ledger: Ledger, reselect: bool = False, log=print) -> list[Path]:
     """Generate `takes` good takes. With reselect, the first new good take replaces the
@@ -95,9 +186,13 @@ def generate_shot(project: Project, ep: Episode, shot: Shot, *, resolution: str,
     made: list[Path] = []
     tried: set[str] = set()
     cont = continuity_frame(project, ep, shot)
-    if shot.continue_from and cont is None:
+    if shot.continue_from and cont is None and open_job(project, ep.number, shot) is None:
         log(f"  {shot.id}: waiting for {shot.continue_from} to have a selected take (continue_from)")
         return made
+    job = open_job(project, ep.number, shot)
+    if job is not None:
+        return collect_open_job(project, ep, shot, job, resolution=resolution, ledger=ledger,
+                                reselect=reselect, cont=cont, log=log)
     budget = takes + max(0, project.config.auto_retry)
     good = 0
     while good < takes and budget > 0:
@@ -112,21 +207,14 @@ def generate_shot(project: Project, ep: Episode, shot: Shot, *, resolution: str,
                 raise BudgetExceeded(f"budget_usd is set but {choice.provider} has no price at {choice.resolution}; "
                                      f"add \"{choice.provider}:{choice.resolution}\" (US$/s) to project.json prices")
             if budget_usd is not None and choice.est_cost:
-                spent = ledger.total_cost()
+                spent = ledger.total_cost() + committed_cost(project)
                 if spent + choice.est_cost > budget_usd:
                     log(f"  {shot.id}: stopped, budget ${budget_usd:.2f} would be exceeded "
-                        f"(logged ${spent:.2f} + this take ${choice.est_cost:.2f})")
+                        f"(spent or submitted ${spent:.2f} + this take ${choice.est_cost:.2f})")
                     raise BudgetExceeded(f"budget ${budget_usd:.2f} reached")
             prov = video_provider(choice.provider, project.root)
-            req = build_request(project, ep.number, shot, choice.resolution or resolution)
-            req.seconds = choice.gen_seconds or req.seconds
-            if cont is not None:
-                req.first_frame = str(cont)
-                req.prompt = "Continue seamlessly from the provided first frame (same framing, light and wardrobe). " + req.prompt
-                if req.kind in {"t2v", "ref2v"}:
-                    req.kind = "i2v" if "i2v" in prov.caps.kinds else req.kind
-            req.ref_images = req.ref_images[: prov.caps.max_ref_images]
-            req.ref_labels = req.ref_labels[: prov.caps.max_ref_images]
+            req = _provider_request(project, ep, shot, prov, choice.resolution or resolution,
+                                    choice.gen_seconds, cont)
             out = next_take_path(project, ep.number, shot)
             try:
                 res = prov.generate(req, out)
@@ -145,25 +233,12 @@ def generate_shot(project: Project, ep: Episode, shot: Shot, *, resolution: str,
                 cost = choice.est_cost  # the project's own price table wins
             else:
                 cost = res.cost_usd if res.cost_usd is not None else choice.est_cost
-            issues, warnings = review_take(res.path, shot)
-            sidecar = {"provider": choice.provider, "model": res.model, "request": asdict(req),
-                       "cost_usd": cost, "review": issues, "warnings": warnings, "raw": res.raw}
-            res.path.with_suffix(".json").write_text(json.dumps(sidecar, ensure_ascii=False, indent=2) + "\n",
-                                                     encoding="utf-8")
-            ledger.record(kind="video", episode=ep.number, shot=shot.id, tool=choice.provider,
-                          model=res.model, prompt=req.prompt, refs=req.ref_images, output=res.path,
-                          seconds=res.seconds, cost_usd=cost,
-                          request={k: v for k, v in asdict(req).items() if k != "prompt"},
-                          extra={"review": issues, "warnings": warnings, **res.raw})
-            notes = issues + [f"warn: {w}" for w in warnings]
-            log(f"  {shot.id}: {choice.provider} -> {res.path.name}"
-                f"{' (' + '; '.join(notes) + ')' if notes else ''}")
+            issues = _file_take(project, ep, shot, choice.provider, req, res, cost, ledger, log)
             made.append(res.path)
             if not issues:
                 good += 1
                 if shot.selected_take is None or reselect:
-                    shot.selected_take = res.path.relative_to(project.root).as_posix()
-                    shot.trim_start = 0.0 if reselect else shot.trim_start
+                    _select(project, shot, res.path, reselect)
                     reselect = False
             elif budget > 0:
                 log(f"  {shot.id}: failed review, regenerating ({budget} tries left)")
@@ -177,7 +252,7 @@ def generate_episode(project: Project, ep: Episode, *, resolution: str, takes: i
     for shot in ep.shots:
         if only and shot.id not in only:
             continue
-        if shot.selected_take and not force:
+        if shot.selected_take and not force and open_job(project, ep.number, shot) is None:
             continue
         generate_shot(project, ep, shot, resolution=resolution, takes=takes, ledger=ledger,
                       reselect=force, log=log)

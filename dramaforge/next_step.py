@@ -16,9 +16,11 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
-from .flow_batch import load_cards, todo
+from .flow_batch import _parse_video_card, load_cards, todo
+from .generate import open_job
 from .lint import lint_episode
 from .project import Project
+from .providers.fal_seedance import job_stuck
 from .router import choose
 from .schema import validate_episode
 
@@ -34,24 +36,54 @@ class Step:
 
 
 def _flow_wanted(project: Project, card: dict) -> bool:
+    """False for cards left over from before the project (or that shot) moved off Flow."""
     if card["type"] == "image":
         return "flow" in project.config.image_providers
-    if card["type"] == "upscale" or "flow" in project.config.video_providers:
+    if card["type"] == "upscale":
         return True
-    return any(s.provider == "flow" and card["card"].startswith(f"ep{n:02d}_{s.id}_")
-               for n in project.episodes() for s in project.load_episode(n).shots)
+    ep, shot_id, _ = _parse_video_card(card["card"])
+    n = int(ep[2:])
+    if n not in project.episodes():
+        return False
+    shot = next((s for s in project.load_episode(n).shots if s.id == shot_id), None)
+    return shot is not None and choose(project, n, shot, project.config.draft_resolution).provider == "flow"
+
+
+def _job_step(project: Project, ep) -> Step | None:
+    """Paid jobs already submitted: collect them before asking for more money."""
+    jobs = [(s, j) for s in ep.shots if (j := open_job(project, ep.number, s)) is not None]
+    if not jobs:
+        return None
+    gen = f"dramaforge gen {project.root} -e {ep.number} --shots "
+    good = [s for s, j in jobs if not job_stuck(j)]
+    good = [s for s in good if not s.selected_take] or good
+    if good:
+        # `gen` only collects while a job is open, so --force can't start a new generation
+        force = " --force" if all(s.selected_take for s in good) else ""
+        return Step("run", f"ep{ep.number:02d}: collect {len(good)} already submitted jobs (no new charge)",
+                    gen + ",".join(s.id for s in good) + force)
+    return Step("human", f"ep{ep.number:02d}: paid jobs of {', '.join(s.id for s, _ in jobs)} can't be collected; "
+                "`gen` prints the file to delete once you've checked fal.ai's request history",
+                gen + ",".join(s.id for s, _ in jobs))
 
 
 def _gen_step(project: Project, n: int, shots: list) -> Step:
     """`gen` as a plain command when it costs nothing, as a human decision when it doesn't."""
-    ids = f"{len(shots)} shots ({', '.join(s.id for s in shots[:6])}{'…' if len(shots) > 6 else ''})"
+    choices = {s.id: choose(project, n, s, project.config.draft_resolution) for s in shots}
+    stuck = {s.id for s in shots if choices[s.id].provider is None}
+    first_stuck = next(iter([s.id for s in shots if s.id in stuck]), None)
+    for s in shots:  # shots that continue from a stuck one have to wait too
+        if s.continue_from in stuck:
+            stuck.add(s.id)
+    doable = [s for s in shots if s.id not in stuck]
+    if not doable:
+        return Step("human", f"ep{n:02d}: no provider can do {first_stuck} "
+                    f"-> {'; '.join(choices[first_stuck].reasons)}", f"dramaforge providers {project.root}")
+    ids = f"{len(doable)} shots ({', '.join(s.id for s in doable[:6])}{'…' if len(doable) > 6 else ''})"
     command = f"dramaforge gen {project.root} -e {n}"
-    choices = [choose(project, n, s, project.config.draft_resolution) for s in shots]
-    stuck = [c for c in choices if c.provider is None]
     if stuck:
-        return Step("human", f"ep{n:02d}: no provider can do {', '.join(c.shot for c in stuck[:6])} "
-                    f"-> {'; '.join(stuck[0].reasons)}", f"dramaforge providers {project.root}")
-    paid = [c for c in choices if c.est_cost != 0]
+        command += " --shots " + ",".join(s.id for s in doable)
+    paid = [choices[s.id] for s in doable if choices[s.id].est_cost != 0]
     if paid:
         total = sum(c.est_cost or 0 for c in paid)
         unknown = sum(c.est_cost is None for c in paid)
@@ -65,9 +97,8 @@ def next_steps(project: Project, episode: int | None = None) -> list[Step]:
     P = str(project.root)
     steps: list[Step] = []
     cards = load_cards(project)
-    # cards left over from before the project switched away from Flow don't block it
     work = [c for c in todo(cards) if _flow_wanted(project, c)]
-    inbox = [c for c in cards if c["_in_inbox"] and not c["_done"]]
+    inbox = [c for c in cards if c["_in_inbox"] and not c["_done"] and _flow_wanted(project, c)]
 
     # 0) anything downloaded but not filed yet
     if inbox:
@@ -76,9 +107,17 @@ def next_steps(project: Project, episode: int | None = None) -> list[Step]:
             steps.append(Step("run", f"file {sum(c['type'] == 'image' for c in inbox)} downloaded images",
                               f"dramaforge refs {P}"))
         if "video" in kinds:
-            steps.append(Step("run", f"file {sum(c['type'] == 'video' for c in inbox)} downloaded clips",
-                              f"dramaforge gen {P}"))
-        return steps
+            # name the shots: a bare `gen` could start paid generation of the others
+            by_ep: dict[int, list[str]] = {}
+            for c in inbox:
+                if c["type"] == "video":
+                    ep, shot_id, _ = _parse_video_card(c["card"])
+                    by_ep.setdefault(int(ep[2:]), []).append(shot_id)
+            for n, ids in sorted(by_ep.items()):
+                steps.append(Step("run", f"file {len(ids)} downloaded clips",
+                                  f"dramaforge gen {P} -e {n} --shots {','.join(dict.fromkeys(ids))}"))
+        if steps:
+            return steps
 
     # 1) Flow cards waiting to be generated
     if work:
@@ -104,6 +143,10 @@ def next_steps(project: Project, episode: int | None = None) -> list[Step]:
         if probs:
             steps.append(Step("human", f"ep{n:02d}: fix the shot list ({len(probs)} problems)",
                               f"dramaforge validate {P} -e {n}"))
+            return steps
+        job_step = _job_step(project, ep)
+        if job_step:
+            steps.append(job_step)
             return steps
         gone = [s.id for s in ep.shots if s.selected_take and not project.resolve(s.selected_take).exists()]
         if gone:  # e.g. a fresh clone: generated media is not in git
