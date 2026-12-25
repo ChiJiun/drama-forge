@@ -1,0 +1,116 @@
+# drama-forge 開發說明與接下來的路線
+
+更新：2026-12-26（台灣時間）。Repo：`ChiJiun/drama-forge`（private，main）。
+這份是給你本人和電腦上的 Claude Code 接手用的。比賽規則另見 [06-contest-rules.md](06-contest-rules.md)。
+
+## 1. 這個 repo 是什麼
+
+模仿 Flova 的 agent 式 AI 短劇製作流程，目標是「金魚AI短劇大獎賽」：
+直式 9:16、1080×1920、24 fps、H.264 MP4、繁中字幕燒進畫面、每集 81–99 秒。
+
+流程：**劇本 → 分鏡 JSON → 角色／場景參考庫 → 逐鏡生成 → 自動審片選版 → 配音與字幕 → ffmpeg 組片 → 規格檢查 → 過程檔封存**
+
+- 純 Python 標準函式庫 + ffmpeg（需 libass、libx264、中文字型如 Noto Sans TC）。
+- 沒有金鑰也能用 `mock` 供應商離線跑完整集。
+- 預設畫面來源：Google Flow 網頁（用 Google AI Pro 附贈額度），以「工作卡交接」方式讓瀏覽器 agent 或你操作。
+
+## 2. 目錄與模組
+
+```
+dramaforge/
+  cli.py          所有指令入口（python -m dramaforge <cmd>）
+  schema.py       project / bible / episode / shot 的資料結構與驗證
+  project.py      專案資料夾讀寫
+  prompts.py      從 bible + 分鏡組出每鏡 prompt
+  router.py       依能力表與價格挑供應商，失敗換下一家
+  providers/      mock | gemini（Omni Flash / 圖片 / TTS）| fal_seedance | elevenlabs | flow_handoff
+  generate.py     逐鏡生成、收件、自動審片、自動重生、continue_from 抽首影格
+  flow_batch.py   Flow 工作卡（handoff/BATCH.md、AGENT_PROMPT.md）、ingest、upscale 卡、點數估算
+  next_step.py    判斷專案目前卡在哪一步，自動決定下一步（next 指令）
+  media.py        ffprobe 摘要、黑畫面／跳切／定格／黑邊偵測
+  audio.py        TTS、字幕 .ass/.srt、依配音長度拉長鏡頭（fit）
+  assemble.py     正規化（裁 9:16、24fps、黑邊用模糊背景補滿）→ 串接 → 混音 → 燒字幕 → check
+  board.py        分鏡審核 HTML（縮圖、秒數、台詞）
+  lint.py         validate 的提醒（缺參考圖、每角色超過 3 張參考圖、台詞比鏡頭長、特寫用配音）；禁用品牌字由 schema.py 檢查
+  ledger.py       log/ledger.jsonl、prompt_log.csv（比賽可能要求的過程檔）
+  poc.py          PoC 報告：角色對照表、鏡頭接續 SSIM、對白音量、節奏、速度與點數、規格
+docs/  01 平台調查 · 02 架構 · 03 Flow 怎麼用 agent 接 · 04 PoC · 05 開發說明（本檔）· 06 比賽規則
+examples/  demo（24 鏡 88.5 秒範例）· poc（6 鏡 21.5 秒）· reels15（〈跟昨天一樣〉15 秒 3 鏡）· reels15b（〈年終〉15 秒 3 鏡，生成中）
+skills/    prompt 寫法、定裝圖、審片清單
+tests/     python -m unittest discover -s tests -v（目前 16 個全過）
+AGENTS.md  給 agent 的工作守則
+```
+
+## 3. 常用指令
+
+```bash
+python -m dramaforge validate myshow
+python -m dramaforge next myshow                # 自動判斷下一步
+python -m dramaforge refs myshow                # 定裝圖工作卡 / 收件
+python -m dramaforge flow myshow                # 寫出 Flow 工作卡
+python -m dramaforge flow myshow ingest --from ~/Downloads
+python -m dramaforge plan myshow -e 1           # 秒數與 Flow 點數估算
+python -m dramaforge board myshow -e 1          # 分鏡審核頁
+python -m dramaforge gen myshow -e 1            # 生成 / 收件 / 自動審片
+python -m dramaforge flow myshow upscale -e 1   # 10 秒內片段免費升 1080p
+python -m dramaforge build myshow -e 1          # 配音、字幕、混音、成片
+python -m dramaforge poc myshow -e 1            # PoC 報告
+python -m dramaforge archive myshow             # 過程檔 zip
+```
+
+## 4. 目前狀態（實測過的）
+
+- Flow 實測：2 個角色（Flow 內建角色功能，可綁聲音）、5 支 PoC 鏡頭 31 點；〈跟昨天一樣〉3 鏡 15 點，和估算一致。
+- 成片：`跟昨天一樣_15s_1080x1920.mp4`、`大夜班試拍_PoC_21.5s_1080x1920.mp4`，規格檢查通過。
+- 角色一致：阿哲、月嬸跨鏡都是同一人；延伸鏡接續相似度 0.78（及格 0.6）。
+- 已知問題：
+  - 延伸（extend）出來的鏡頭有上下黑邊 → 已自動偵測並用模糊背景補滿。
+  - 畫面上的文字（守則紙）是亂碼 → 文字一律靠後製字幕或 insert 鏡頭疊字。
+  - 原生國語對白與口型沒驗證，需人耳確認；R01 台詞可能在第 5 秒被切。
+- Flow 額度：360p 每秒 1 點、720p 每秒 3 點、超過 10 秒加倍；10 秒內升 1080p 免費。Pro 每月 1,000 點 + 每天 50 點。
+
+## 5. 最大的痛點：檔案搬運
+
+Flow 沒有 API，也沒有「存到雲端硬碟」。雲端瀏覽器下載的檔案進不了雲端工作區，Flow 最近也擋下雲端瀏覽器。
+**在你電腦上跑 Claude Code 是最直接的解法**：Claude Code 用 Claude in Chrome 操作 Flow，
+下載進 `~/Downloads` 後直接 `flow ingest --from ~/Downloads`，不用再上傳。
+
+### 本機環境準備（Windows）
+
+1. 安裝 Python 3.10+、Git、ffmpeg（`winget install Gyan.FFmpeg`），確認 `ffmpeg -filters` 有 `ass`。
+2. 安裝 Noto Sans TC 字型。
+3. `git clone https://github.com/ChiJiun/drama-forge && cd drama-forge`
+4. `python -m unittest discover -s tests -v` 確認全過。
+5. Chrome 裝好 Claude in Chrome 擴充並登入；Flow 用你的 Google 帳號。
+
+## 6. 接下來的開發（建議順序）
+
+### P0：讓本機一條龍跑起來（1 天內）
+1. 本機跑 `examples/reels15` 從 ingest 到 build，確認 Windows 路徑、字型、ffmpeg 都 OK。
+2. 寫 `flow watch`：監看下載資料夾，新檔依 Flow 檔名或時間自動對到鏡頭（取代手動 ingest）。
+3. 把 Flow 操作寫成固定 skill（`skills/flow-browser.md`）：開專案、用 Flow 代理一次送多鏡、等完成、下載 720p，減少分頁卡住。
+
+### P1：聲音（初審平台評分看「角色外型與聲音一致性」）
+4. 決定對白方式：Flow 原生國語 vs TTS 配音。用同一句台詞各做一版比較口音、口型。
+5. 若用 TTS：每角色固定聲線（Flow 角色綁聲、Gemini TTS 或 ElevenLabs），`fit` 自動拉長鏡頭。
+6. 加 ASR 檢查（例如 Whisper 本機跑）：自動比對生成的對白和劇本，抓錯字、被切掉的尾音。
+
+### P2：品質自動化
+7. vision 審片：抽影格交給多模態模型比對定裝圖（臉、服裝、手、亂碼文字、浮水印），不合格自動重生。
+8. 字幕樣式與安全區（避開 App 介面遮擋的上下區域）。
+9. 匯出剪映／DaVinci：輸出 FCPXML 或 EDL，方便人工精修。
+
+### P3：正式產製（1/6 17:00 截止）
+10. 定故事方向、寫第 1–3 集劇本（每集 81–99 秒，約 24 鏡）。
+11. `plan` 確認三集約 560 點（360p + 免費升級），Pro 額度內。
+12. 每天的 50 點優先拿來試鏡；1/4 前三集初剪完成，留 2 天修。
+13. `archive` 打包過程檔，填作品申報表（工具：Google Flow / Omni Flash 1.2、Nano Banana、TTS 工具）。
+
+### 備案
+- Seedance 2.0（fal.ai）只補對嘴特寫或大動作：720p 約每秒 US$0.30、1080p 約每秒 US$0.68（第三方推算）。
+- Gemini API（Omni Flash 1.2，720p 約每秒 US$0.07）可全自動，但要付費、不能用 Pro 額度。
+
+## 7. 給 agent 的規則重點
+- 不要在 commit / PR 留 Claude 署名。合併後刪掉不需要的分支與 worktree。
+- 付費 API 前先問；Flow 用額度前在報告寫預計點數。
+- 每次生成都要進 ledger，比賽可要求 14 天內交 prompt 與中間檔。

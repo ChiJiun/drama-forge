@@ -1,0 +1,28 @@
+{
+  "title": "reels15b_年終",
+  "language": "zh-Hant",
+  "video_providers": [
+    "flow"
+  ],
+  "image_providers": [
+    "flow"
+  ],
+  "tts_providers": [
+    "mock"
+  ],
+  "route_strategy": "order",
+  "draft_resolution": "360p",
+  "final_resolution": "360p",
+  "takes_per_shot": 1,
+  "budget_usd": null,
+  "prices": {},
+  "auto_retry": 1,
+  "expected_retries": 1.0,
+  "flow_credits_available": 60,
+  "flow_upscale": "1080p",
+  "spec": {
+    "min_seconds": 14.0,
+    "max_seconds": 16.0,
+    "target_seconds": 15.0
+  }
+}
