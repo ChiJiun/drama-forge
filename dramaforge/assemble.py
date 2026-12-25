@@ -115,7 +115,7 @@ def assemble_episode(project: Project, ep: Episode, *, fontsdir: str | None = No
     fc.append(f"{mix_inputs}amix=inputs={n}:normalize=0:duration=first,"
               f"loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000,atrim=0:{total:.3f}[a]")
     cmd += ["-filter_complex", ";".join(fc), "-map", "[v]", "-map", "[a]",
-            "-c:v", spec.video_codec, "-preset", "slow", "-crf", str(spec.crf), "-pix_fmt", "yuv420p",
+            "-c:v", spec.video_codec, "-preset", spec.preset, "-crf", str(spec.crf), "-pix_fmt", "yuv420p",
             "-profile:v", "high", "-r", str(spec.fps), "-c:a", "aac", "-b:a", spec.audio_bitrate,
             "-ar", "48000", "-movflags", "+faststart", "-t", f"{total:.3f}", str(out)]
     _run(cmd, cwd=bdir)

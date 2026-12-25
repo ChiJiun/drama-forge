@@ -54,7 +54,7 @@
           "speaker": "azhe",
           "text": "三點後不要回答穿紅衣的客人？",
           "start": 0.4,
-          "mode": "vo",
+          "mode": "native",
           "style": "好笑、不以為然"
         }
       ],
@@ -64,13 +64,13 @@
     {
       "id": "S04",
       "duration": 3.5,
-      "size": "MCU",
+      "size": "MS",
       "location": "store",
       "characters": [
         "azhe"
       ],
-      "action": "Azhe crumples the paper and tosses it toward the bin, misses",
-      "camera": "static",
+      "action": "seen from behind, Azhe crumples the paper and tosses it toward the bin, misses",
+      "camera": "static, behind the counter",
       "kind": "ref2v",
       "lines": [
         {
@@ -182,7 +182,7 @@
           "speaker": "azhe",
           "text": "呃，我……",
           "start": 0.8,
-          "mode": "vo",
+          "mode": "native",
           "style": "遲疑"
         }
       ],
@@ -236,7 +236,7 @@
           "speaker": "yueshen",
           "text": "他新來的，不懂事。",
           "start": 0.5,
-          "mode": "vo",
+          "mode": "native",
           "style": "低沉、鎮定"
         }
       ],
@@ -261,17 +261,18 @@
     {
       "id": "S15",
       "duration": 3.5,
-      "size": "LS",
+      "size": "MS",
       "location": "store",
       "characters": [
         "redcoat"
       ],
-      "action": "the figure turns and walks out into the rain; the door closes",
-      "camera": "static wide",
+      "action": "the figure turns and walks out into the rain; the glass door slides shut behind it",
+      "camera": "static",
       "kind": "ref2v",
       "lines": [],
       "sfx": "door chime, rain fades",
-      "keep_native_audio": true
+      "keep_native_audio": true,
+      "continue_from": "S14"
     },
     {
       "id": "S16",
@@ -300,13 +301,11 @@
     {
       "id": "S17",
       "duration": 4.5,
-      "size": "MCU",
+      "size": "INSERT",
       "location": "store",
-      "characters": [
-        "yueshen"
-      ],
-      "action": "Yueshen picks up the crumpled rules paper and smooths it out",
-      "camera": "slow push-in",
+      "characters": [],
+      "action": "close on Yueshen's wrinkled hands smoothing out the crumpled rules paper on the counter",
+      "camera": "top-down, slow push-in",
       "kind": "ref2v",
       "lines": [
         {
@@ -359,12 +358,12 @@
     {
       "id": "S20",
       "duration": 3.5,
-      "size": "MCU",
+      "size": "MS",
       "location": "store",
       "characters": [
         "yueshen"
       ],
-      "action": "Yueshen walks back toward the storeroom without looking back",
+      "action": "seen from behind, Yueshen walks back toward the storeroom without turning around",
       "camera": "static",
       "kind": "ref2v",
       "lines": [

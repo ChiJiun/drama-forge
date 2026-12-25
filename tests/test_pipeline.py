@@ -1,4 +1,5 @@
 """End-to-end test with the offline mock providers (needs ffmpeg with libass)."""
+import json
 import shutil
 import tempfile
 import unittest
@@ -20,6 +21,7 @@ class PipelineTest(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp())
         shutil.copytree(DEMO, self.tmp / "demo")
         self.p = Project.load(self.tmp / "demo")
+        self.p.config.spec.preset = "veryfast"
 
     def tearDown(self):
         shutil.rmtree(self.tmp)
@@ -60,6 +62,56 @@ class PipelineTest(unittest.TestCase):
         rows = Ledger(self.p.root).entries()
         self.assertTrue(all(r["sha256"] for r in rows if r["output"]))
         self.assertEqual(sum(1 for r in rows if r["kind"] == "video" and r["selected"]), len(ep.shots))
+
+    def test_continuity_uses_previous_last_frame(self):
+        ep = self.p.load_episode(1)
+        generate_episode(self.p, ep, resolution="360p", takes=1, only=["S14", "S15"],
+                         log=lambda *_: None)
+        side = json.loads((self.p.root / "takes/ep01/S15/t01.json").read_text(encoding="utf-8"))
+        self.assertIn("ep01_S14_t01_out.png", side["request"]["first_frame"])
+        self.assertTrue(side["request"]["prompt"].startswith("Continue seamlessly"))
+
+    def test_review_blocks_hard_cut_and_black(self):
+        from dramaforge.generate import review_take
+        from dramaforge.media import run
+        clip = self.tmp / "cut.mp4"
+        run(["ffmpeg", "-y", "-loglevel", "error",
+             "-f", "lavfi", "-i", "testsrc2=s=360x640:r=24:d=2",
+             "-f", "lavfi", "-i", "color=c=black:s=360x640:r=24:d=1",
+             "-f", "lavfi", "-i", "color=c=red:s=360x640:r=24:d=2",
+             "-filter_complex", "[0][1][2]concat=n=3:v=1", "-t", "5", "-pix_fmt", "yuv420p", str(clip)])
+        shot = self.p.load_episode(1).shots[0]
+        shot.duration = 4.5
+        block, _ = review_take(clip, shot)
+        self.assertTrue(any("black" in b for b in block))
+        self.assertTrue(any("cut" in b for b in block))
+
+    def test_fit_lengthens_shot_for_long_line(self):
+        from dramaforge.audio import fit_durations
+        ep = self.p.load_episode(1)
+        s = ep.shots[2]
+        s.lines[0].text = "這是一句非常非常長的台詞，長到三秒的鏡頭一定講不完，所以要自動拉長。"
+        old = s.duration
+        changed = fit_durations(self.p, ep)
+        self.assertEqual(changed[0][0], s.id)
+        self.assertGreater(s.duration, old)
+
+    def test_banned_term_is_reported(self):
+        ep = self.p.load_episode(1)
+        ep.shots[0].action += " with a 7-Eleven sign"
+        probs = validate_episode(ep, self.p.bible, self.p.config.spec)
+        self.assertTrue(any("banned term" in x for x in probs))
+
+    def test_board_and_flow_batch(self):
+        from dramaforge.board import build_board
+        from dramaforge.flow_batch import flow_status
+        self.p.config.video_providers = ["flow"]
+        ep = self.p.load_episode(1)
+        generate_episode(self.p, ep, resolution="720p", takes=1, only=["S01", "S02"], log=lambda *_: None)
+        st = flow_status(self.p)
+        self.assertEqual(len(st["pending"]), 2)
+        self.assertIn("ep01_S01_t01", st["batch"].read_text(encoding="utf-8"))
+        self.assertTrue(build_board(self.p, ep).exists())
 
     def test_wrap_cjk(self):
         self.assertEqual(wrap_cjk("短句", 14), "短句")

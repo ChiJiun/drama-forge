@@ -21,6 +21,9 @@ dramaforge gen PROJECT -e 1        # router 選到 flow → 寫 handoff/ep01_S03
 dramaforge gen PROJECT -e 1        # 自動收件 → takes/ep01/S03/t01.mp4、記進 ledger、自動審片
 ```
 
+一次處理整集：`dramaforge flow PROJECT` 列出每張卡的狀態（待做／已下載待收件／完成），
+把所有待做的卡依鏡頭順序寫進 `handoff/BATCH.md`，也會列出 inbox 裡檔名對不上任何卡的影片（多半是檔名打錯）。
+
 工作卡內容：模式（文生／圖生／參考圖／首尾影格）、9:16、秒數、畫質、要附的檔案（已複製到
 `handoff/assets/<卡名>/`）、要原文貼上的 prompt、存檔檔名。卡片本身也是過程檔。
 

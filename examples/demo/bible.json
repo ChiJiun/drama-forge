@@ -59,5 +59,12 @@
       "description": "black-and-white CCTV view of the same store from a high corner, timestamp area blank",
       "ref_images": []
     }
+  ],
+  "banned_terms": [
+    "7-Eleven",
+    "全家",
+    "FamilyMart",
+    "萊爾富",
+    "OK mart"
   ]
 }

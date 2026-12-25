@@ -44,7 +44,7 @@ class MockVideo:
             "ffmpeg", "-y", "-loglevel", "error",
             "-f", "lavfi", "-i", f"color=c={_color(req.shot_id + req.prompt)}:s={w}x{h}:r=24:d={req.seconds}",
             "-f", "lavfi", "-i", f"anoisesrc=color=brown:amplitude=0.02:d={req.seconds}:r=48000",
-            "-vf", (f"drawtext=text='{label}':x=(w-tw)/2:y=h*0.12:fontsize={max(18, w//18)}:fontcolor=white,"
+            "-vf", (f"drawtext=text='MOCK':x='mod(t*{w//2}\\,w)':y=h*0.5:fontsize={max(20, w//10)}:fontcolor=white@0.6,drawtext=text='{label}':x=(w-tw)/2:y=h*0.12:fontsize={max(18, w//18)}:fontcolor=white,"
                     f"drawtext=text='%{{pts\\:hms}}':x=(w-tw)/2:y=h*0.2:fontsize={max(14, w//24)}:fontcolor=white@0.7"),
             "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", str(out),
         ])

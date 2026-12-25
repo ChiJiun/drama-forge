@@ -36,6 +36,7 @@ class OutputSpec:
     target_seconds: float = 90.0
     video_codec: str = "libx264"
     crf: int = 18
+    preset: str = "slow"  # x264 preset for the final encode ("veryfast" for quick previews)
     audio_bitrate: str = "192k"
     subtitle_font: str = "Noto Sans TC"
     subtitle_font_size: int = 64
@@ -57,6 +58,7 @@ class ProjectConfig:
     draft_resolution: str = "360p"
     final_resolution: str = "720p"
     takes_per_shot: int = 1
+    auto_retry: int = 1  # extra generations when a take fails the automatic review
     budget_usd: float | None = None
     # USD per second (video) / per image / per 1k chars (tts); used for cost estimates
     prices: dict[str, float] = field(default_factory=dict)
@@ -93,6 +95,8 @@ class Location:
 class Bible:
     style: str  # global look: lens, grade, lighting, era. Appended to every prompt.
     negative: str = ""  # things to avoid (watermarks, text, logos...), appended as text
+    # words that must never reach a prompt (real brands, real people...) -- checked by validate
+    banned_terms: list[str] = field(default_factory=list)
     characters: list[Character] = field(default_factory=list)
     locations: list[Location] = field(default_factory=list)
 
@@ -113,6 +117,7 @@ class Bible:
         return Bible(
             style=d["style"],
             negative=d.get("negative", ""),
+            banned_terms=d.get("banned_terms", []),
             characters=[Character(**c) for c in d.get("characters", [])],
             locations=[Location(**loc) for loc in d.get("locations", [])],
         )
@@ -149,6 +154,10 @@ class Shot:
     sfx: str = ""  # ambience / sound cue for the video model
     keep_native_audio: bool = True  # mix the model's ambience under VO
     provider: str | None = None  # pin a provider for this shot
+    # Continuity: start this shot from the frame where `continue_from` is cut.
+    # The pipeline extracts that frame from the earlier shot's selected take and
+    # uses it as first_frame, so action/lighting/wardrobe carry across the cut.
+    continue_from: str | None = None
     notes: str = ""
     # filled by the pipeline
     selected_take: str | None = None
@@ -220,6 +229,16 @@ def validate_episode(ep: Episode, bible: Bible, spec: OutputSpec) -> list[str]:
                 bible.character(cid)
             except SchemaError as e:
                 problems.append(f"{where}: {e}")
+        if s.continue_from:
+            ids = [x.id for x in ep.shots]
+            if s.continue_from not in ids:
+                problems.append(f"{where}: continue_from {s.continue_from!r} not in episode")
+            elif ids.index(s.continue_from) >= ids.index(s.id):
+                problems.append(f"{where}: continue_from must point to an earlier shot")
+        text = " ".join([s.action, s.camera, s.sfx] + [ln.text for ln in s.lines]).lower()
+        for term in bible.banned_terms:
+            if term.lower() in text:
+                problems.append(f"{where}: banned term {term!r}")
         if s.kind == "frames2v" and not (s.first_frame and s.last_frame):
             problems.append(f"{where}: frames2v needs first_frame and last_frame")
         if s.kind == "i2v" and not s.first_frame:

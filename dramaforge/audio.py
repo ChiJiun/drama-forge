@@ -21,6 +21,8 @@ class Cue:
     text: str
     style: str  # "Dialogue" | "Caption"
     audio: Path | None = None
+    shot: str = ""
+    voice_end: float = 0.0  # absolute time the voice (or reading time) actually ends
 
 
 def shot_offsets(ep: Episode) -> dict[str, float]:
@@ -82,13 +84,15 @@ def synthesize_episode(project: Project, ep: Episode, log=print) -> list[Cue]:
                 end = start + dur
                 if end > shot_end + 0.25:
                     log(f"  warning {shot.id} line {i + 1}: voice runs {end - shot_end:.2f}s past the shot")
+                voice_end = end
                 if i + 1 < len(lines):  # don't let a subtitle sit over the next line
                     end = min(end, max(nxt, start + 0.8))
-                cues.append(Cue(start, end, ln.text, "Dialogue", wav))
+                cues.append(Cue(start, end, ln.text, "Dialogue", wav, shot.id, voice_end))
             else:
                 est = max(1.2, len(ln.text) / READ_RATE)
                 cues.append(Cue(start, min(start + est, nxt), ln.text,
-                                "Caption" if ln.mode == "caption" else "Dialogue"))
+                                "Caption" if ln.mode == "caption" else "Dialogue",
+                                None, shot.id, start + est))
     return cues
 
 
@@ -154,3 +158,26 @@ def write_srt(cues: list[Cue], path: Path) -> Path:
     blocks = [f"{i}\n{ts(c.start)} --> {ts(c.end)}\n{c.text}\n" for i, c in enumerate(cues, 1)]
     path.write_text("\n".join(blocks), encoding="utf-8")
     return path
+
+
+def fit_durations(project: Project, ep: Episode, *, tail: float = 0.35, step: float = 0.25,
+                  log=print) -> list[tuple[str, float, float]]:
+    """Lengthen shots whose voice/caption runs past the cut.
+
+    Synthesizes (or reuses cached) TTS, then for each shot computes the time the last
+    line actually ends + `tail` and rounds the shot duration up to `step`. Returns
+    [(shot, old, new)] for shots that changed. Never shortens a shot.
+    """
+    cues = synthesize_episode(project, ep, log=lambda *_: None)
+    offs = shot_offsets(ep)
+    changed = []
+    for s in ep.shots:
+        ends = [c.voice_end - offs[s.id] for c in cues if c.shot == s.id]
+        if not ends:
+            continue
+        need = max(ends) + tail
+        if need > s.duration + 1e-6:
+            new = round(-(-need // step) * step, 2)
+            changed.append((s.id, s.duration, new))
+            s.duration = new  # cue times were computed from the original offsets above
+    return changed

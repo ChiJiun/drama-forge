@@ -12,14 +12,18 @@
 1. **讀設定**：`project.json`、`bible.json`、`skills/*.md`。
 2. **寫分鏡**：依劇本寫 `episodes/epXX.shots.json`。照 `skills/shot-prompts.md` 寫 `action` 與 `camera`；
    台詞放 `lines`，預設 `mode: "vo"`。總長 81–99 秒（目標 90）。
-3. **檢查**：`dramaforge validate PROJECT -e N`，有錯就改到全過。
-4. **估價**：`dramaforge plan PROJECT -e N`（草稿）與 `--final`。把估價給使用者看，**等使用者同意才花錢**。
-5. **草稿生成**：`dramaforge gen PROJECT -e N`。遇到 `flow` 工作卡就照「Flow 交接」做或交給使用者。
-6. **審片**：`dramaforge takes PROJECT -e N`；照 `skills/review-checklist.md` 看每一鏡（抽影格看臉、手、服裝、
+3. **檢查**：`dramaforge validate PROJECT -e N`，`-` 開頭的錯誤要改到全過，`~` 開頭的提醒逐條判斷。
+   再跑 `dramaforge fit PROJECT -e N --apply`，讓每句配音都講得完。
+4. **給使用者看分鏡**：`dramaforge board PROJECT -e N` 產生 `out/epNN_board.html`，請使用者確認故事節奏。
+5. **估價**：`dramaforge plan PROJECT -e N`（草稿）與 `--final`。把估價給使用者看，**等使用者同意才花錢**。
+6. **草稿生成**：`dramaforge gen PROJECT -e N`。自動審片會擋掉黑畫面、跳切、太短的 take 並重生（`auto_retry`）。
+   遇到 `flow` 工作卡，跑 `dramaforge flow PROJECT`，照 `handoff/BATCH.md` 一次做完或交給使用者。
+   動作要接上一鏡時，在分鏡填 `continue_from`，上一鏡選好版本後這一鏡才會生成。
+7. **審片**：`dramaforge takes PROJECT -e N`；照 `skills/review-checklist.md` 看每一鏡（抽影格看臉、手、服裝、
    紅繩這類辨識特徵）。不行就改 prompt 或參考圖後 `gen --shots SYY --force`，或 `select` 換版。
-7. **定稿生成**：使用者同意後 `gen --final --force --shots ...` 只重生要用的鏡頭。
-8. **組片**：`dramaforge build PROJECT -e N`，看 `spec: OK`。抽幾張影格確認字幕沒被擋、沒有亂碼。
-9. **封存**：`dramaforge ledger PROJECT`、`dramaforge archive PROJECT`。
+8. **定稿生成**：使用者同意後 `gen --final --force --shots ...` 只重生要用的鏡頭。
+9. **組片**：`dramaforge build PROJECT -e N`，看 `spec: OK`。抽幾張影格確認字幕沒被擋、沒有亂碼。
+10. **封存**：`dramaforge ledger PROJECT`、`dramaforge archive PROJECT`。
 
 ## 一致性規則（不要違反）
 

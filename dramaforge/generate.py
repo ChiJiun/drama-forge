@@ -6,7 +6,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 from .ledger import Ledger
-from .media import MediaError, summary
+from .media import MediaError, analyze, extract_frame, summary
 from .project import Project
 from .prompts import build_request
 from .providers import video_provider
@@ -26,32 +26,71 @@ def next_take_path(project: Project, ep: int, shot: Shot) -> Path:
     return d / f"t{n:02d}.mp4"
 
 
-def review_take(path: Path, shot: Shot) -> list[str]:
-    """Machine checks a take must pass before it can be auto-selected.
+def review_take(path: Path, shot: Shot) -> tuple[list[str], list[str]]:
+    """Machine review of a take -> (blocking issues, warnings).
 
-    Picture quality (faces, hands, continuity) still needs a human or a vision
-    model; these only catch takes that cannot work in the edit at all.
+    Blocking: unreadable, too short, not 9:16, black frames or a hard cut inside the
+    part of the clip the edit will use. Warning: frozen picture (the model stalled),
+    cuts/black outside the used part. Faces, hands and continuity still need a human
+    or vision model (skills/review-checklist.md).
     """
     try:
         info = summary(path)
     except MediaError as e:
-        return [f"unreadable: {e}"]
-    issues = []
+        return [f"unreadable: {e}"], []
     if "width" not in info:
-        return ["no video stream"]
-    if info["duration"] + 0.05 < shot.duration + shot.trim_start:
-        issues.append(f"too short: {info['duration']:.2f}s < {shot.duration + shot.trim_start:.2f}s")
-    ratio = info["width"] / info["height"]
-    if abs(ratio - 9 / 16) > 0.02:
-        issues.append(f"not 9:16 ({info['width']}x{info['height']})")
-    return issues
+        return ["no video stream"], []
+    block, warn = [], []
+    need = shot.duration + shot.trim_start
+    if info["duration"] + 0.05 < need:
+        block.append(f"too short: {info['duration']:.2f}s < {need:.2f}s")
+    if abs(info["width"] / info["height"] - 9 / 16) > 0.02:
+        block.append(f"not 9:16 ({info['width']}x{info['height']})")
+    try:
+        a = analyze(path, start=shot.trim_start, duration=shot.duration)
+    except (MediaError, OSError) as e:
+        warn.append(f"analysis failed: {e}")
+        return block, warn
+    for s, e in a["black"]:
+        block.append(f"black {s:.1f}-{e:.1f}s")
+    for c in a["cuts"]:
+        block.append(f"hard cut at {c:.1f}s")
+    for s, e in a["frozen"]:
+        if e - s >= 0.6 * shot.duration:
+            warn.append(f"frozen {s:.1f}-{e:.1f}s")
+    return block, warn
+
+
+def continuity_frame(project: Project, ep: Episode, shot: Shot) -> Path | None:
+    """Last used frame of `continue_from`'s selected take, saved under refs/frames/."""
+    if not shot.continue_from:
+        return None
+    prev = next((s for s in ep.shots if s.id == shot.continue_from), None)
+    if prev is None or not prev.selected_take:
+        return None
+    src = project.resolve(prev.selected_take)
+    d = project.p("refs", "frames")
+    d.mkdir(parents=True, exist_ok=True)
+    dst = d / f"ep{ep.number:02d}_{prev.id}_{Path(prev.selected_take).stem}_out.png"
+    if not dst.exists():
+        extract_frame(src, prev.trim_start + prev.duration - 1 / project.config.spec.fps, dst)
+    return dst
 
 
 def generate_shot(project: Project, ep: Episode, shot: Shot, *, resolution: str,
-                  takes: int, ledger: Ledger, log=print) -> list[Path]:
+                  takes: int, ledger: Ledger, reselect: bool = False, log=print) -> list[Path]:
+    """Generate `takes` good takes. With reselect, the first new good take replaces the
+    current selection (used by `gen --force`, e.g. final-quality re-renders)."""
     made: list[Path] = []
     tried: set[str] = set()
-    for _ in range(takes):
+    cont = continuity_frame(project, ep, shot)
+    if shot.continue_from and cont is None:
+        log(f"  {shot.id}: waiting for {shot.continue_from} to have a selected take (continue_from)")
+        return made
+    budget = takes + max(0, project.config.auto_retry)
+    good = 0
+    while good < takes and budget > 0:
+        budget -= 1
         while True:
             choice = choose(project, ep.number, shot, resolution, exclude=tried)
             if choice.provider is None:
@@ -60,6 +99,11 @@ def generate_shot(project: Project, ep: Episode, shot: Shot, *, resolution: str,
             prov = video_provider(choice.provider, project.root)
             req = build_request(project, ep.number, shot, resolution)
             req.seconds = choice.gen_seconds or req.seconds
+            if cont is not None:
+                req.first_frame = str(cont)
+                req.prompt = "Continue seamlessly from the provided first frame (same framing, light and wardrobe). " + req.prompt
+                if req.kind in {"t2v", "ref2v"}:
+                    req.kind = "i2v" if "i2v" in prov.caps.kinds else req.kind
             req.ref_images = req.ref_images[: prov.caps.max_ref_images]
             out = next_take_path(project, ep.number, shot)
             try:
@@ -76,21 +120,28 @@ def generate_shot(project: Project, ep: Episode, shot: Shot, *, resolution: str,
                 tried.add(choice.provider)
                 continue
             cost = res.cost_usd if res.cost_usd is not None else choice.est_cost
-            issues = review_take(res.path, shot)
+            issues, warnings = review_take(res.path, shot)
             sidecar = {"provider": choice.provider, "model": res.model, "request": asdict(req),
-                       "cost_usd": cost, "review": issues, "raw": res.raw}
+                       "cost_usd": cost, "review": issues, "warnings": warnings, "raw": res.raw}
             res.path.with_suffix(".json").write_text(json.dumps(sidecar, ensure_ascii=False, indent=2) + "\n",
                                                      encoding="utf-8")
             ledger.record(kind="video", episode=ep.number, shot=shot.id, tool=choice.provider,
                           model=res.model, prompt=req.prompt, refs=req.ref_images, output=res.path,
                           seconds=res.seconds, cost_usd=cost,
                           request={k: v for k, v in asdict(req).items() if k != "prompt"},
-                          extra={"review": issues, **res.raw})
+                          extra={"review": issues, "warnings": warnings, **res.raw})
+            notes = issues + [f"warn: {w}" for w in warnings]
             log(f"  {shot.id}: {choice.provider} -> {res.path.name}"
-                f"{' (' + '; '.join(issues) + ')' if issues else ''}")
+                f"{' (' + '; '.join(notes) + ')' if notes else ''}")
             made.append(res.path)
-            if shot.selected_take is None and not issues:
-                shot.selected_take = str(res.path.relative_to(project.root))
+            if not issues:
+                good += 1
+                if shot.selected_take is None or reselect:
+                    shot.selected_take = str(res.path.relative_to(project.root))
+                    shot.trim_start = 0.0 if reselect else shot.trim_start
+                    reselect = False
+            elif budget > 0:
+                log(f"  {shot.id}: failed review, regenerating ({budget} tries left)")
             break
     return made
 
@@ -103,5 +154,6 @@ def generate_episode(project: Project, ep: Episode, *, resolution: str, takes: i
             continue
         if shot.selected_take and not force:
             continue
-        generate_shot(project, ep, shot, resolution=resolution, takes=takes, ledger=ledger, log=log)
+        generate_shot(project, ep, shot, resolution=resolution, takes=takes, ledger=ledger,
+                      reselect=force, log=log)
         project.save_episode(ep)  # persist selections as we go

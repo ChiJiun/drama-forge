@@ -53,3 +53,40 @@ def summary(path: Path) -> dict:
 
 def audio_duration(path: Path) -> float:
     return float(probe(path)["format"]["duration"])
+
+
+def extract_frame(src: Path, t: float, dst: Path) -> Path:
+    """Write the frame at time t (seconds) as PNG; clamps to the clip's last frame."""
+    dur = float(probe(src)["format"].get("duration", 0.0))
+    t = max(0.0, min(t, dur - 0.05))
+    run(["ffmpeg", "-y", "-loglevel", "error", "-ss", f"{t:.3f}", "-i", str(src),
+         "-frames:v", "1", str(dst)])
+    return dst
+
+
+def analyze(src: Path, start: float = 0.0, duration: float | None = None) -> dict:
+    """One decode pass: black stretches, frozen stretches, hard cuts inside the clip.
+
+    Returns {"black": [(s, e)], "frozen": [(s, e)], "cuts": [t]} with times relative
+    to `start`. A video model that cuts mid-clip or fades to black is a common
+    reason a take can't be used as one shot.
+    """
+    import re
+
+    cmd = ["ffmpeg", "-hide_banner", "-nostats", "-ss", f"{start:.3f}", "-i", str(src)]
+    if duration:
+        cmd += ["-t", f"{duration:.3f}"]
+    cmd += ["-an", "-vf", "scale=320:-2,blackdetect=d=0.3:pix_th=0.08,"
+            "freezedetect=n=-60dB:d=1.2,scdet=threshold=14,metadata=print",
+            "-f", "null", "-"]
+    proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    log = proc.stderr
+    black = [(float(a), float(b)) for a, b in
+             re.findall(r"black_start:([\d.]+) black_end:([\d.]+)", log)]
+    fstarts = [float(x) for x in re.findall(r"freeze_start[:=] ?([\d.]+)", log)]
+    fends = [float(x) for x in re.findall(r"freeze_end[:=] ?([\d.]+)", log)]
+    end_t = duration or float(probe(src)["format"].get("duration", 0.0)) - start
+    frozen = [(s, fends[i] if i < len(fends) else end_t) for i, s in enumerate(sorted(set(fstarts)))]
+    cuts = sorted({round(float(x), 2) for x in re.findall(r"lavfi\.scd\.time=([\d.]+)", log)})
+    cuts = [c for c in cuts if 0.15 < c < end_t - 0.15]
+    return {"black": black, "frozen": frozen, "cuts": cuts}

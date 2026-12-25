@@ -8,6 +8,9 @@
 - 純 Python 標準函式庫 + ffmpeg，沒有金鑰也能用離線 mock 跑完整集。
 - 供應商是可替換的 adapter：Gemini Omni Flash 1.2（Gemini API）、Seedance 2.0（fal.ai）、
   Google Flow（工作卡交接給瀏覽器 agent）、Gemini TTS、ElevenLabs。
+- 自動審片：長度、9:16、黑畫面、鏡頭內跳切擋下並重生；畫面定格會提醒。
+- 鏡頭接續：分鏡填 `continue_from`，自動取上一鏡剪點那一格當首影格，動作與光線接得上。
+- `validate` 會提醒：參考圖缺檔、超過 Omni／Flow 每角色 3 張或 2 個角色的上限、禁用品牌字、特寫卻用配音（嘴不會動）。
 - 每次生成都寫進 `log/ledger.jsonl` 與 `log/prompt_log.csv`（含 sha256、估計費用、是否採用），
   比賽要求交過程檔時直接 `archive`。
 
@@ -18,8 +21,11 @@
 cp -r examples/demo myshow
 python -m dramaforge validate myshow
 python -m dramaforge refs myshow           # 定裝圖（mock 會產生色塊佔位）
+python -m dramaforge fit myshow -e 1 --apply  # 依配音長度自動拉長鏡頭
 python -m dramaforge plan myshow -e 1      # 每鏡用哪家、估價
-python -m dramaforge gen myshow -e 1       # 逐鏡生成
+python -m dramaforge board myshow -e 1     # 分鏡審核頁 out/ep01_board.html（給人確認）
+python -m dramaforge gen myshow -e 1       # 逐鏡生成，自動審片、不合格自動重生
+python -m dramaforge flow myshow           # 用 Google Flow 時：工作卡總表 handoff/BATCH.md
 python -m dramaforge build myshow -e 1     # 配音、字幕、混音、輸出 out/ep01_final.mp4
 python -m dramaforge check myshow/out/ep01_final.mp4 myshow
 python -m dramaforge archive myshow        # 過程檔 zip

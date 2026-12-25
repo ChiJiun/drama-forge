@@ -3,10 +3,13 @@
   dramaforge init PROJECT --title 名稱
   dramaforge validate PROJECT [-e 1]
   dramaforge providers PROJECT                 which providers are usable right now
+  dramaforge fit PROJECT -e 1 [--apply]        lengthen shots so every voice line fits
   dramaforge plan PROJECT -e 1 [--final]       provider choice + cost estimate per shot
   dramaforge refs PROJECT                      character sheets / location plates (image provider)
   dramaforge gen PROJECT -e 1 [--shots S01,S02] [--takes 2] [--final] [--force]
   dramaforge takes PROJECT -e 1                list takes, review notes, selection
+  dramaforge board PROJECT -e 1                storyboard review page (HTML) -> out/
+  dramaforge flow PROJECT                      Google Flow cards: pending / inbox / BATCH.md
   dramaforge select PROJECT -e 1 S03 t02 [--trim 0.5]
   dramaforge build PROJECT -e 1 [--fontsdir DIR]  TTS + subtitles + mix + burn-in -> out/
   dramaforge check FILE.mp4 [PROJECT]          contest spec check
@@ -22,6 +25,10 @@ import zipfile
 from pathlib import Path
 
 from .assemble import assemble_episode, check_spec
+from .audio import fit_durations
+from .board import build_board
+from .flow_batch import flow_status
+from .lint import lint_episode
 from .generate import existing_takes, generate_episode
 from .ledger import Ledger
 from .media import MediaError
@@ -52,6 +59,8 @@ def cmd_validate(a):
               + ("  OK" if not probs else ""))
         for pr in probs:
             print("  -", pr)
+        for w in lint_episode(p, ep):
+            print("  ~", w)
         bad += len(probs)
     sys.exit(1 if bad else 0)
 
@@ -64,6 +73,42 @@ def cmd_providers(a):
         for n in names:
             prov = make(n)
             print(f"{kind:5} {n:13} {'ready' if prov.available() else 'needs key/SDK':14} {prov.model}")
+
+
+def cmd_fit(a):
+    p = Project.load(a.project)
+    ep = p.load_episode(a.episode)
+    before = ep.duration
+    changed = fit_durations(p, ep)
+    for sid, old, new in changed:
+        print(f"  {sid}: {old}s -> {new}s")
+    spec = p.config.spec
+    print(f"ep{ep.number:02d}: {before:.1f}s -> {ep.duration:.1f}s"
+          + ("" if spec.min_seconds <= ep.duration <= spec.max_seconds
+             else f"  (outside {spec.min_seconds}-{spec.max_seconds}s: trim silent shots)"))
+    if a.apply and changed:
+        p.save_episode(ep)
+        print("  saved; regenerate shots whose takes are now too short (`gen` re-reviews them)")
+    elif changed:
+        print("  dry run; add --apply to save")
+
+
+def cmd_board(a):
+    p = Project.load(a.project)
+    for n in _eps(p, a.episode):
+        out = build_board(p, p.load_episode(n))
+        print(f"wrote {out.relative_to(p.root)}")
+
+
+def cmd_flow(a):
+    p = Project.load(a.project)
+    st = flow_status(p)
+    for c in st["cards"]:
+        state = "done" if c["_done"] else ("in inbox" if c["_in_inbox"] else "to do")
+        print(f"  {c['card']:18} {state}")
+    for f in st["stray"]:
+        print(f"  ! inbox file matches no card: {f}")
+    print(f"{len(st['pending'])} pending; sheet: {st['batch'].relative_to(p.root)}")
 
 
 def cmd_plan(a):
@@ -137,7 +182,8 @@ def cmd_takes(a):
         for t in existing_takes(p, ep.number, s):
             side = t.with_suffix(".json")
             meta = json.loads(side.read_text(encoding="utf-8")) if side.exists() else {}
-            print(f"   {t.name}  {meta.get('provider', '?'):12} review={meta.get('review') or 'ok'}")
+            notes = (meta.get("review") or []) + [f"warn: {w}" for w in meta.get("warnings") or []]
+            print(f"   {t.name}  {meta.get('provider', '?'):12} {'; '.join(notes) or 'ok'}")
 
 
 def cmd_select(a):
@@ -220,6 +266,9 @@ def main(argv: list[str] | None = None) -> None:
     sp = add("init", cmd_init); sp.add_argument("--title", required=True)
     add("validate", cmd_validate, ep=True)
     add("providers", cmd_providers)
+    sp = add("fit", cmd_fit, ep_required=True); sp.add_argument("--apply", action="store_true")
+    add("board", cmd_board, ep=True)
+    add("flow", cmd_flow)
     sp = add("plan", cmd_plan, ep=True); sp.add_argument("--final", action="store_true"); sp.add_argument("-v", "--verbose", action="store_true")
     sp = add("refs", cmd_refs); sp.add_argument("--force", action="store_true")
     sp = add("gen", cmd_gen, ep=True)
