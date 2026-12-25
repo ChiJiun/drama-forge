@@ -90,3 +90,31 @@ def analyze(src: Path, start: float = 0.0, duration: float | None = None) -> dic
     cuts = sorted({round(float(x), 2) for x in re.findall(r"lavfi\.scd\.time=([\d.]+)", log)})
     cuts = [c for c in cuts if 0.15 < c < end_t - 0.15]
     return {"black": black, "frozen": frozen, "cuts": cuts}
+
+
+def letterbox(src: Path, start: float = 0.0, duration: float | None = None,
+              min_bar: float = 0.04) -> tuple[int, int, int, int] | None:
+    """Black bars baked into the picture -> (w, h, x, y) of the real picture, or None.
+
+    Flow's scene-editor "extend" can return a 9:16 file whose picture is a
+    letterboxed ~3:4 frame. The file passes a size check, so look at the pixels.
+    """
+    import re
+    from collections import Counter
+
+    cmd = ["ffmpeg", "-hide_banner", "-nostats", "-ss", f"{start:.3f}", "-i", str(src)]
+    if duration:
+        cmd += ["-t", f"{duration:.3f}"]
+    cmd += ["-an", "-vf", "cropdetect=limit=24:round=2:reset=0", "-f", "null", "-"]
+    proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    found = re.findall(r"crop=(\d+):(\d+):(\d+):(\d+)", proc.stderr)
+    if not found:
+        return None
+    w, h, x, y = (int(v) for v in Counter(found).most_common(1)[0][0])
+    info = summary(src)
+    W, H = info.get("width", 0), info.get("height", 0)
+    if not W or not H:
+        return None
+    if (H - h) / H < min_bar and (W - w) / W < min_bar:
+        return None
+    return w, h, x, y

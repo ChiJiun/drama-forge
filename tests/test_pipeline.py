@@ -224,3 +224,36 @@ class PipelineTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LetterboxTest(unittest.TestCase):
+    """Flow's "extend" can bake black bars into a 9:16 file; review flags it, build fills it."""
+
+    def test_detect_and_fill(self):
+        import subprocess
+        from dramaforge.assemble import normalize_clip
+        from dramaforge.media import letterbox, summary
+        from dramaforge.schema import OutputSpec
+
+        tmp = Path(tempfile.mkdtemp())
+        try:
+            src = tmp / "lb.mp4"
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i",
+                            "testsrc2=size=360x484:rate=24:duration=2", "-vf",
+                            "pad=360:640:0:78:black", "-c:v", "libx264", "-preset", "veryfast",
+                            str(src)], check=True)
+            lb = letterbox(src)
+            self.assertIsNotNone(lb)
+            self.assertAlmostEqual(lb[1], 484, delta=4)
+            full = tmp / "full.mp4"
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i",
+                            "testsrc2=size=360x640:rate=24:duration=2", "-c:v", "libx264",
+                            "-preset", "veryfast", str(full)], check=True)
+            self.assertIsNone(letterbox(full))
+            spec = OutputSpec()
+            out = normalize_clip(src, tmp / "n", start=0, duration=1.5, spec=spec, keep_audio=False)
+            info = summary(out)
+            self.assertEqual((info["width"], info["height"]), (spec.width, spec.height))
+            self.assertIsNone(letterbox(out))
+        finally:
+            shutil.rmtree(tmp)

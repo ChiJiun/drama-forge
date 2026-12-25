@@ -10,7 +10,7 @@ from pathlib import Path
 
 from .audio import synthesize_episode, write_ass, write_srt
 from .ledger import Ledger
-from .media import MediaError, require_ffmpeg, summary
+from .media import MediaError, letterbox, require_ffmpeg, summary
 from .project import Project
 from .schema import Episode, OutputSpec
 
@@ -26,8 +26,20 @@ def normalize_clip(src: Path, dst: Path, *, start: float, duration: float, spec:
                    keep_audio: bool) -> Path:
     """Crop-to-fill 9:16, conform fps, trim, and give every clip a stereo 48k track."""
     has_audio = summary(src).get("has_audio", False) and keep_audio
-    vf = (f"scale={spec.width}:{spec.height}:force_original_aspect_ratio=increase:flags=lanczos,"
-          f"crop={spec.width}:{spec.height},fps={spec.fps},setsar=1,format=yuv420p")
+    W, H = spec.width, spec.height
+    lb = letterbox(src, start=start, duration=duration)
+    if lb:
+        # Bars baked in: crop them off, fit the picture, and fill the rest with a
+        # blurred, darkened copy so the frame stays full 9:16 without cutting faces.
+        w, h, x, y = lb
+        vf = (f"crop={w}:{h}:{x}:{y},split[a][b];"
+              f"[a]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},"
+              f"gblur=sigma=40,eq=brightness=-0.12[bg];"
+              f"[b]scale={W}:{H}:force_original_aspect_ratio=decrease:flags=lanczos[fg];"
+              f"[bg][fg]overlay=(W-w)/2:(H-h)/2,fps={spec.fps},setsar=1,format=yuv420p")
+    else:
+        vf = (f"scale={W}:{H}:force_original_aspect_ratio=increase:flags=lanczos,"
+              f"crop={W}:{H},fps={spec.fps},setsar=1,format=yuv420p")
     cmd = ["ffmpeg", "-y", "-loglevel", "error", "-ss", f"{start:.3f}", "-i", str(src)]
     if not has_audio:
         cmd += ["-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000"]

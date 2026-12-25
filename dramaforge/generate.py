@@ -6,7 +6,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 from .ledger import Ledger
-from .media import MediaError, analyze, extract_frame, summary
+from .media import MediaError, analyze, extract_frame, letterbox, summary
 from .project import Project
 from .prompts import build_request
 from .providers import video_provider
@@ -62,6 +62,13 @@ def review_take(path: Path, shot: Shot) -> tuple[list[str], list[str]]:
     for s, e in a["frozen"]:
         if e - s >= 0.6 * shot.duration:
             warn.append(f"frozen {s:.1f}-{e:.1f}s")
+    try:
+        lb = letterbox(path, start=shot.trim_start, duration=shot.duration)
+    except (MediaError, OSError):
+        lb = None
+    if lb:
+        warn.append(f"letterboxed: picture {lb[0]}x{lb[1]} inside {info['width']}x{info['height']}"
+                    " (build fills the bars with a blurred copy; regenerate for full frame)")
     return block, warn
 
 
