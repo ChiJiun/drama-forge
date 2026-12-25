@@ -1,0 +1,46 @@
+"""Provider registry.
+
+Add a provider: write a class with `name`, `model`, `caps` (video), `available()`
+and `generate()`/`synthesize()`, then register it below.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+
+from .base import ProviderError
+from .elevenlabs import ElevenLabsTTS
+from .fal_seedance import FalSeedanceVideo
+from .flow_handoff import FlowHandoffVideo
+from .gemini import GeminiImage, GeminiOmniVideo, GeminiTTS
+from .mock import MockImage, MockTTS, MockVideo
+
+
+def video_provider(name: str, project_root: Path):
+    table = {
+        "mock": MockVideo,
+        "gemini-omni": GeminiOmniVideo,
+        "seedance-fal": FalSeedanceVideo,
+        "flow": lambda: FlowHandoffVideo(project_root),
+    }
+    if name not in table:
+        raise ProviderError(f"unknown video provider {name!r}; known: {sorted(table)}")
+    return table[name]()
+
+
+def image_provider(name: str):
+    table = {"mock": MockImage, "gemini-image": GeminiImage}
+    if name not in table:
+        raise ProviderError(f"unknown image provider {name!r}; known: {sorted(table)}")
+    return table[name]()
+
+
+def tts_provider(name: str):
+    table = {"mock": MockTTS, "gemini-tts": GeminiTTS, "elevenlabs": ElevenLabsTTS}
+    if name not in table:
+        raise ProviderError(f"unknown TTS provider {name!r}; known: {sorted(table)}")
+    return table[name]()
+
+
+VIDEO_PROVIDERS = ["mock", "gemini-omni", "seedance-fal", "flow"]
+IMAGE_PROVIDERS = ["mock", "gemini-image"]
+TTS_PROVIDERS = ["mock", "gemini-tts", "elevenlabs"]

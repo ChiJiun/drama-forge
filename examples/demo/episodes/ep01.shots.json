@@ -1,0 +1,451 @@
+{
+  "number": 1,
+  "title": "第一條",
+  "shots": [
+    {
+      "id": "S01",
+      "duration": 3.0,
+      "size": "LS",
+      "location": "cctv",
+      "characters": [
+        "azhe"
+      ],
+      "action": "CCTV view: a lone clerk at the counter at 2:59 AM, rain on the glass",
+      "camera": "static high angle",
+      "kind": "t2v",
+      "lines": [],
+      "sfx": "rain, fridge hum",
+      "keep_native_audio": true
+    },
+    {
+      "id": "S02",
+      "duration": 4.0,
+      "size": "INSERT",
+      "location": "store",
+      "characters": [],
+      "action": "a handwritten list of rules taped under the counter, the first line underlined",
+      "camera": "slow push-in",
+      "kind": "ref2v",
+      "lines": [
+        {
+          "speaker": "narrator",
+          "text": "大夜班守則，第一條。",
+          "start": 0.3,
+          "mode": "caption",
+          "style": ""
+        }
+      ],
+      "sfx": "",
+      "keep_native_audio": true
+    },
+    {
+      "id": "S03",
+      "duration": 4.0,
+      "size": "CU",
+      "location": "store",
+      "characters": [
+        "azhe"
+      ],
+      "action": "Azhe reads the paper and smirks",
+      "camera": "handheld, slight push",
+      "kind": "ref2v",
+      "lines": [
+        {
+          "speaker": "azhe",
+          "text": "三點後不要回答穿紅衣的客人？",
+          "start": 0.4,
+          "mode": "vo",
+          "style": "好笑、不以為然"
+        }
+      ],
+      "sfx": "",
+      "keep_native_audio": true
+    },
+    {
+      "id": "S04",
+      "duration": 3.5,
+      "size": "MCU",
+      "location": "store",
+      "characters": [
+        "azhe"
+      ],
+      "action": "Azhe crumples the paper and tosses it toward the bin, misses",
+      "camera": "static",
+      "kind": "ref2v",
+      "lines": [
+        {
+          "speaker": "azhe",
+          "text": "這年代誰還信這個。",
+          "start": 0.5,
+          "mode": "vo",
+          "style": "自言自語"
+        }
+      ],
+      "sfx": "",
+      "keep_native_audio": true
+    },
+    {
+      "id": "S05",
+      "duration": 3.0,
+      "size": "INSERT",
+      "location": "store",
+      "characters": [],
+      "action": "wall clock ticks from 2:59 to 3:00",
+      "camera": "macro",
+      "kind": "ref2v",
+      "lines": [],
+      "sfx": "clock tick, then sudden silence",
+      "keep_native_audio": true
+    },
+    {
+      "id": "S06",
+      "duration": 4.0,
+      "size": "LS",
+      "location": "store",
+      "characters": [
+        "redcoat"
+      ],
+      "action": "the glass door slides open by itself, the figure in the red raincoat stands outside in the rain",
+      "camera": "slow dolly in from inside the store",
+      "kind": "ref2v",
+      "lines": [],
+      "sfx": "door chime distorted, heavy rain",
+      "keep_native_audio": true
+    },
+    {
+      "id": "S07",
+      "duration": 3.5,
+      "size": "MS",
+      "location": "store",
+      "characters": [
+        "redcoat"
+      ],
+      "action": "the red raincoat figure walks to the counter, leaving a wet trail",
+      "camera": "tracking low angle",
+      "kind": "ref2v",
+      "lines": [],
+      "sfx": "squelching footsteps",
+      "keep_native_audio": true
+    },
+    {
+      "id": "S08",
+      "duration": 4.0,
+      "size": "OTS",
+      "location": "store",
+      "characters": [
+        "azhe",
+        "redcoat"
+      ],
+      "action": "over Azhe's shoulder: the hooded figure leans closer across the counter",
+      "camera": "static",
+      "kind": "ref2v",
+      "lines": [
+        {
+          "speaker": "redcoat",
+          "text": "你……看得到我嗎？",
+          "start": 0.6,
+          "mode": "vo",
+          "style": "很輕、沙啞"
+        }
+      ],
+      "sfx": "",
+      "keep_native_audio": true
+    },
+    {
+      "id": "S09",
+      "duration": 3.0,
+      "size": "ECU",
+      "location": "store",
+      "characters": [
+        "azhe"
+      ],
+      "action": "Azhe's eyes widen behind his glasses",
+      "camera": "static",
+      "kind": "ref2v",
+      "lines": [],
+      "sfx": "heartbeat",
+      "keep_native_audio": true
+    },
+    {
+      "id": "S10",
+      "duration": 3.5,
+      "size": "CU",
+      "location": "store",
+      "characters": [
+        "azhe"
+      ],
+      "action": "Azhe opens his mouth to answer",
+      "camera": "slow push-in",
+      "kind": "ref2v",
+      "lines": [
+        {
+          "speaker": "azhe",
+          "text": "呃，我……",
+          "start": 0.8,
+          "mode": "vo",
+          "style": "遲疑"
+        }
+      ],
+      "sfx": "",
+      "keep_native_audio": true
+    },
+    {
+      "id": "S11",
+      "duration": 3.0,
+      "size": "MS",
+      "location": "store",
+      "characters": [
+        "yueshen"
+      ],
+      "action": "the storeroom door bursts open, Yueshen rushes out",
+      "camera": "whip pan",
+      "kind": "ref2v",
+      "lines": [],
+      "sfx": "door bang",
+      "keep_native_audio": true
+    },
+    {
+      "id": "S12",
+      "duration": 3.5,
+      "size": "MCU",
+      "location": "store",
+      "characters": [
+        "yueshen",
+        "azhe"
+      ],
+      "action": "Yueshen clamps her hand over Azhe's mouth from behind",
+      "camera": "handheld",
+      "kind": "ref2v",
+      "lines": [],
+      "sfx": "",
+      "keep_native_audio": true
+    },
+    {
+      "id": "S13",
+      "duration": 4.0,
+      "size": "CU",
+      "location": "store",
+      "characters": [
+        "yueshen"
+      ],
+      "action": "Yueshen stares at the figure without blinking",
+      "camera": "static",
+      "kind": "ref2v",
+      "lines": [
+        {
+          "speaker": "yueshen",
+          "text": "他新來的，不懂事。",
+          "start": 0.5,
+          "mode": "vo",
+          "style": "低沉、鎮定"
+        }
+      ],
+      "sfx": "",
+      "keep_native_audio": true
+    },
+    {
+      "id": "S14",
+      "duration": 4.0,
+      "size": "MS",
+      "location": "store",
+      "characters": [
+        "redcoat"
+      ],
+      "action": "the figure tilts its hooded head slowly, water dripping",
+      "camera": "static",
+      "kind": "ref2v",
+      "lines": [],
+      "sfx": "dripping water",
+      "keep_native_audio": true
+    },
+    {
+      "id": "S15",
+      "duration": 3.5,
+      "size": "LS",
+      "location": "store",
+      "characters": [
+        "redcoat"
+      ],
+      "action": "the figure turns and walks out into the rain; the door closes",
+      "camera": "static wide",
+      "kind": "ref2v",
+      "lines": [],
+      "sfx": "door chime, rain fades",
+      "keep_native_audio": true
+    },
+    {
+      "id": "S16",
+      "duration": 4.0,
+      "size": "MS",
+      "location": "store",
+      "characters": [
+        "azhe",
+        "yueshen"
+      ],
+      "action": "Yueshen lets go; Azhe gasps for breath against the counter",
+      "camera": "handheld",
+      "kind": "ref2v",
+      "lines": [
+        {
+          "speaker": "azhe",
+          "text": "那是什麼東西？",
+          "start": 0.6,
+          "mode": "vo",
+          "style": "喘、害怕"
+        }
+      ],
+      "sfx": "",
+      "keep_native_audio": true
+    },
+    {
+      "id": "S17",
+      "duration": 4.5,
+      "size": "MCU",
+      "location": "store",
+      "characters": [
+        "yueshen"
+      ],
+      "action": "Yueshen picks up the crumpled rules paper and smooths it out",
+      "camera": "slow push-in",
+      "kind": "ref2v",
+      "lines": [
+        {
+          "speaker": "yueshen",
+          "text": "守則不是給你笑的，是給你活的。",
+          "start": 0.4,
+          "mode": "vo",
+          "style": "慢、冷"
+        }
+      ],
+      "sfx": "",
+      "keep_native_audio": true
+    },
+    {
+      "id": "S18",
+      "duration": 4.0,
+      "size": "CU",
+      "location": "store",
+      "characters": [
+        "azhe"
+      ],
+      "action": "Azhe looks at the paper again, now serious",
+      "camera": "static",
+      "kind": "ref2v",
+      "lines": [
+        {
+          "speaker": "narrator",
+          "text": "我以為只是店長的玩笑。",
+          "start": 0.5,
+          "mode": "vo",
+          "style": "內心獨白、平靜"
+        }
+      ],
+      "sfx": "",
+      "keep_native_audio": true
+    },
+    {
+      "id": "S19",
+      "duration": 4.0,
+      "size": "INSERT",
+      "location": "store",
+      "characters": [],
+      "action": "Yueshen's hand presses the paper onto the counter, the red string bracelet visible next to it",
+      "camera": "top-down",
+      "kind": "ref2v",
+      "lines": [],
+      "sfx": "",
+      "keep_native_audio": true
+    },
+    {
+      "id": "S20",
+      "duration": 3.5,
+      "size": "MCU",
+      "location": "store",
+      "characters": [
+        "yueshen"
+      ],
+      "action": "Yueshen walks back toward the storeroom without looking back",
+      "camera": "static",
+      "kind": "ref2v",
+      "lines": [
+        {
+          "speaker": "yueshen",
+          "text": "今晚，別再看門口。",
+          "start": 0.5,
+          "mode": "vo",
+          "style": "背對、輕聲"
+        }
+      ],
+      "sfx": "",
+      "keep_native_audio": true
+    },
+    {
+      "id": "S21",
+      "duration": 4.0,
+      "size": "CU",
+      "location": "store",
+      "characters": [
+        "azhe"
+      ],
+      "action": "Azhe flips the paper over",
+      "camera": "slow push-in",
+      "kind": "ref2v",
+      "lines": [],
+      "sfx": "paper rustle",
+      "keep_native_audio": true
+    },
+    {
+      "id": "S22",
+      "duration": 4.5,
+      "size": "INSERT",
+      "location": "store",
+      "characters": [],
+      "action": "on the back of the paper, handwriting that was not there before",
+      "camera": "macro rack focus",
+      "kind": "ref2v",
+      "lines": [
+        {
+          "speaker": "narrator",
+          "text": "第七條：如果你已經回答了……",
+          "start": 0.5,
+          "mode": "caption",
+          "style": ""
+        }
+      ],
+      "sfx": "",
+      "keep_native_audio": true
+    },
+    {
+      "id": "S23",
+      "duration": 3.5,
+      "size": "ECU",
+      "location": "store",
+      "characters": [
+        "azhe"
+      ],
+      "action": "Azhe's reflection in the dark glass door: behind him stands the red raincoat",
+      "camera": "static",
+      "kind": "ref2v",
+      "lines": [],
+      "sfx": "low drone",
+      "keep_native_audio": true
+    },
+    {
+      "id": "S24",
+      "duration": 3.0,
+      "size": "LS",
+      "location": "cctv",
+      "characters": [
+        "azhe"
+      ],
+      "action": "CCTV view: the clerk alone in the store, but his shadow moves half a beat late",
+      "camera": "static high angle",
+      "kind": "ref2v",
+      "lines": [],
+      "sfx": "static noise, cut to black",
+      "keep_native_audio": true
+    }
+  ],
+  "bgm": null,
+  "bgm_gain_db": -18.0
+}

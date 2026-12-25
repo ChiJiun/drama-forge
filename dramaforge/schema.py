@@ -1,0 +1,242 @@
+"""Data model for a drama project.
+
+Everything is plain JSON on disk so an agent (or a human) can read and edit it,
+and so the whole project folder doubles as the contest's "process file" archive.
+
+Files:
+  project.json               ProjectConfig  (spec, provider policy, price table)
+  bible.json                 Bible          (characters, locations, style)
+  episodes/epXX.shots.json   Episode        (ordered shots)
+
+Validation is hand-written (stdlib only) so the prototype runs without installs.
+"""
+from __future__ import annotations
+
+import json
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any
+
+SHOT_SIZES = {"ECU", "CU", "MCU", "MS", "MLS", "LS", "ELS", "OTS", "POV", "INSERT"}
+SHOT_KINDS = {"t2v", "i2v", "ref2v", "frames2v", "extend", "still"}
+
+
+class SchemaError(ValueError):
+    pass
+
+
+# --------------------------------------------------------------------------- spec
+@dataclass
+class OutputSpec:
+    width: int = 1080
+    height: int = 1920
+    fps: int = 24
+    min_seconds: float = 81.0
+    max_seconds: float = 99.0
+    target_seconds: float = 90.0
+    video_codec: str = "libx264"
+    crf: int = 18
+    audio_bitrate: str = "192k"
+    subtitle_font: str = "Noto Sans TC"
+    subtitle_font_size: int = 64
+    subtitle_margin_v: int = 520  # px from bottom: keeps lines above the app's button area
+
+
+@dataclass
+class ProjectConfig:
+    title: str
+    language: str = "zh-Hant"
+    spec: OutputSpec = field(default_factory=OutputSpec)
+    # Provider policy: router tries these in order and picks the first that can
+    # satisfy a shot, unless a shot pins `provider`.
+    video_providers: list[str] = field(default_factory=lambda: ["mock"])
+    image_providers: list[str] = field(default_factory=lambda: ["mock"])
+    tts_providers: list[str] = field(default_factory=lambda: ["mock"])
+    route_strategy: str = "order"  # "order" | "cheapest"
+    # Generation quality for takes vs. the final pick (e.g. 360p drafts, 720p finals)
+    draft_resolution: str = "360p"
+    final_resolution: str = "720p"
+    takes_per_shot: int = 1
+    budget_usd: float | None = None
+    # USD per second (video) / per image / per 1k chars (tts); used for cost estimates
+    prices: dict[str, float] = field(default_factory=dict)
+
+    @staticmethod
+    def from_dict(d: dict[str, Any]) -> "ProjectConfig":
+        d = dict(d)
+        spec = OutputSpec(**d.pop("spec", {}))
+        return ProjectConfig(spec=spec, **d)
+
+
+# --------------------------------------------------------------------------- bible
+@dataclass
+class Character:
+    id: str
+    name: str
+    # Fixed description block. Pasted verbatim into every prompt that features the
+    # character; never paraphrase it per shot (this is what keeps identity stable).
+    description: str
+    ref_images: list[str] = field(default_factory=list)  # paths relative to project
+    voice: dict[str, Any] = field(default_factory=dict)  # {"provider":..,"voice":..,"style":..}
+    show_face: bool = True
+
+
+@dataclass
+class Location:
+    id: str
+    name: str
+    description: str
+    ref_images: list[str] = field(default_factory=list)
+
+
+@dataclass
+class Bible:
+    style: str  # global look: lens, grade, lighting, era. Appended to every prompt.
+    negative: str = ""  # things to avoid (watermarks, text, logos...), appended as text
+    characters: list[Character] = field(default_factory=list)
+    locations: list[Location] = field(default_factory=list)
+
+    def character(self, cid: str) -> Character:
+        for c in self.characters:
+            if c.id == cid:
+                return c
+        raise SchemaError(f"unknown character id: {cid}")
+
+    def location(self, lid: str) -> Location:
+        for loc in self.locations:
+            if loc.id == lid:
+                return loc
+        raise SchemaError(f"unknown location id: {lid}")
+
+    @staticmethod
+    def from_dict(d: dict[str, Any]) -> "Bible":
+        return Bible(
+            style=d["style"],
+            negative=d.get("negative", ""),
+            characters=[Character(**c) for c in d.get("characters", [])],
+            locations=[Location(**loc) for loc in d.get("locations", [])],
+        )
+
+
+# --------------------------------------------------------------------------- shots
+@dataclass
+class Line:
+    """One subtitle/voice line inside a shot."""
+    speaker: str  # character id, or "narrator"
+    text: str  # Traditional Chinese, as it should appear on screen
+    start: float = 0.0  # seconds from the start of the shot
+    # "vo" = synthesize with TTS and lay over picture (no lip-sync needed)
+    # "native" = keep the video model's own dialogue audio, subtitle only
+    # "caption" = on-screen text only (e.g. a written rule), no voice
+    mode: str = "vo"
+    style: str = ""  # delivery hint for TTS, e.g. "whisper, nervous"
+
+
+@dataclass
+class Shot:
+    id: str  # e.g. "S03"
+    duration: float  # seconds this shot occupies in the edit
+    size: str  # SHOT_SIZES
+    action: str  # what happens on screen (English or Chinese; prompt text)
+    location: str  # location id
+    characters: list[str] = field(default_factory=list)
+    camera: str = ""  # movement / lens, e.g. "slow push-in, 35mm"
+    kind: str = "ref2v"  # SHOT_KINDS
+    gen_seconds: float | None = None  # how long to generate (>= duration); default = provider min that fits
+    first_frame: str | None = None  # path to a still to start from
+    last_frame: str | None = None
+    lines: list[Line] = field(default_factory=list)
+    sfx: str = ""  # ambience / sound cue for the video model
+    keep_native_audio: bool = True  # mix the model's ambience under VO
+    provider: str | None = None  # pin a provider for this shot
+    notes: str = ""
+    # filled by the pipeline
+    selected_take: str | None = None
+    trim_start: float = 0.0
+
+    @staticmethod
+    def from_dict(d: dict[str, Any]) -> "Shot":
+        d = dict(d)
+        lines = [Line(**ln) for ln in d.pop("lines", [])]
+        return Shot(lines=lines, **d)
+
+
+@dataclass
+class Episode:
+    number: int
+    title: str
+    shots: list[Shot]
+    bgm: str | None = None  # path to a licensed / AI music file
+    bgm_gain_db: float = -18.0
+
+    @property
+    def duration(self) -> float:
+        return round(sum(s.duration for s in self.shots), 3)
+
+    @staticmethod
+    def from_dict(d: dict[str, Any]) -> "Episode":
+        return Episode(
+            number=d["number"],
+            title=d["title"],
+            shots=[Shot.from_dict(s) for s in d["shots"]],
+            bgm=d.get("bgm"),
+            bgm_gain_db=d.get("bgm_gain_db", -18.0),
+        )
+
+
+# --------------------------------------------------------------------------- io
+def to_json(obj: Any) -> str:
+    return json.dumps(asdict(obj), ensure_ascii=False, indent=2) + "\n"
+
+
+def load_json(path: Path) -> dict[str, Any]:
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def validate_episode(ep: Episode, bible: Bible, spec: OutputSpec) -> list[str]:
+    """Return a list of human-readable problems (empty list = OK)."""
+    problems: list[str] = []
+    seen: set[str] = set()
+    for s in ep.shots:
+        where = f"ep{ep.number:02d}/{s.id}"
+        if s.id in seen:
+            problems.append(f"{where}: duplicate shot id")
+        seen.add(s.id)
+        if s.size not in SHOT_SIZES:
+            problems.append(f"{where}: size {s.size!r} not in {sorted(SHOT_SIZES)}")
+        if s.kind not in SHOT_KINDS:
+            problems.append(f"{where}: kind {s.kind!r} not in {sorted(SHOT_KINDS)}")
+        if s.duration <= 0:
+            problems.append(f"{where}: duration must be > 0")
+        if s.gen_seconds is not None and s.gen_seconds < s.duration:
+            problems.append(f"{where}: gen_seconds < duration")
+        try:
+            bible.location(s.location)
+        except SchemaError as e:
+            problems.append(f"{where}: {e}")
+        for cid in s.characters:
+            try:
+                bible.character(cid)
+            except SchemaError as e:
+                problems.append(f"{where}: {e}")
+        if s.kind == "frames2v" and not (s.first_frame and s.last_frame):
+            problems.append(f"{where}: frames2v needs first_frame and last_frame")
+        if s.kind == "i2v" and not s.first_frame:
+            problems.append(f"{where}: i2v needs first_frame")
+        for ln in s.lines:
+            if ln.mode not in {"vo", "native", "caption"}:
+                problems.append(f"{where}: line mode {ln.mode!r}")
+            if ln.start < 0 or ln.start >= s.duration:
+                problems.append(f"{where}: line start {ln.start} outside shot")
+            if ln.speaker != "narrator":
+                try:
+                    bible.character(ln.speaker)
+                except SchemaError as e:
+                    problems.append(f"{where}: {e}")
+    d = ep.duration
+    if not (spec.min_seconds <= d <= spec.max_seconds):
+        problems.append(
+            f"ep{ep.number:02d}: total {d:.1f}s outside {spec.min_seconds}-{spec.max_seconds}s"
+        )
+    return problems

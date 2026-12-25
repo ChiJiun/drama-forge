@@ -1,0 +1,117 @@
+"""Provider adapter interfaces.
+
+A provider is anything that turns a request into a file on disk: a cloud API
+(Gemini Omni Flash, Seedance on fal, ...), a manual/browser hand-off (Google Flow),
+or the offline mock used for tests and dry runs.
+
+Each provider declares `Capabilities`; the router uses them to pick the cheapest
+provider that can do a shot (duration, refs, first/last frame, 9:16) and to fall
+back to the next one when a call fails.
+"""
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Protocol
+
+
+class ProviderError(RuntimeError):
+    pass
+
+
+class NotReady(ProviderError):
+    """Raised by hand-off providers when the job was queued but no file exists yet."""
+
+
+@dataclass
+class Capabilities:
+    durations: list[float]  # allowed generation lengths in seconds (sorted)
+    aspect_ratios: list[str] = field(default_factory=lambda: ["9:16"])
+    resolutions: list[str] = field(default_factory=lambda: ["720p"])
+    max_ref_images: int = 0
+    kinds: set[str] = field(default_factory=lambda: {"t2v"})
+    native_audio: bool = False
+    usd_per_second: dict[str, float] = field(default_factory=dict)  # by resolution
+
+    def fit_duration(self, seconds: float) -> float | None:
+        for d in self.durations:
+            if d + 1e-6 >= seconds:
+                return d
+        return None
+
+    def cost(self, seconds: float, resolution: str) -> float | None:
+        rate = self.usd_per_second.get(resolution)
+        return None if rate is None else round(rate * seconds, 4)
+
+
+@dataclass
+class VideoRequest:
+    episode: int
+    shot_id: str
+    prompt: str
+    seconds: float
+    aspect_ratio: str = "9:16"
+    resolution: str = "720p"
+    kind: str = "t2v"
+    ref_images: list[str] = field(default_factory=list)
+    first_frame: str | None = None
+    last_frame: str | None = None
+    want_audio: bool = True
+    seed: int | None = None
+    label: str = ""
+
+
+@dataclass
+class VideoResult:
+    path: Path
+    model: str
+    seconds: float
+    cost_usd: float | None = None
+    raw: dict = field(default_factory=dict)
+
+
+@dataclass
+class ImageRequest:
+    prompt: str
+    aspect_ratio: str = "9:16"
+    ref_images: list[str] = field(default_factory=list)
+    label: str = ""
+
+
+@dataclass
+class TTSRequest:
+    text: str
+    voice: str
+    style: str = ""
+    language: str = "zh-TW"
+
+
+class VideoProvider(Protocol):
+    name: str
+    model: str
+    caps: Capabilities
+
+    def available(self) -> bool: ...
+    def generate(self, req: VideoRequest, out: Path) -> VideoResult: ...
+
+
+class ImageProvider(Protocol):
+    name: str
+    model: str
+
+    def available(self) -> bool: ...
+    def generate(self, req: ImageRequest, out: Path) -> Path: ...
+
+
+class TTSProvider(Protocol):
+    name: str
+    model: str
+
+    def available(self) -> bool: ...
+    def synthesize(self, req: TTSRequest, out: Path) -> Path: ...  # writes WAV
+
+
+def env(name: str) -> str | None:
+    v = os.environ.get(name)
+    return v.strip() if v and v.strip() else None

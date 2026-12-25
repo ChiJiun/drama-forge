@@ -1,0 +1,156 @@
+"""Voice-over (TTS per line) and Traditional Chinese subtitles (ASS, burned in)."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+
+from .ledger import Ledger
+from .media import audio_duration
+from .project import Project
+from .providers import tts_provider
+from .providers.base import ProviderError, TTSRequest
+from .schema import Episode, OutputSpec
+
+READ_RATE = 4.5  # chars/second used to time captions that have no audio
+
+
+@dataclass
+class Cue:
+    start: float
+    end: float
+    text: str
+    style: str  # "Dialogue" | "Caption"
+    audio: Path | None = None
+
+
+def shot_offsets(ep: Episode) -> dict[str, float]:
+    t, out = 0.0, {}
+    for s in ep.shots:
+        out[s.id] = t
+        t += s.duration
+    return out
+
+
+def _voice_for(project: Project, speaker: str) -> tuple[str, str]:
+    """(provider, voice) for a speaker; narrator falls back to project TTS default."""
+    if speaker != "narrator":
+        v = project.bible.character(speaker).voice
+        if v.get("provider") and v.get("voice"):
+            return v["provider"], v["voice"]
+    return project.config.tts_providers[0], "narrator"
+
+
+def synthesize_episode(project: Project, ep: Episode, log=print) -> list[Cue]:
+    """Create WAVs for `vo` lines (cached by text+voice) and return timed cues."""
+    ledger = Ledger(project.root)
+    offs = shot_offsets(ep)
+    adir = project.audio_dir(ep.number)
+    cues: list[Cue] = []
+    for shot in ep.shots:
+        shot_end = offs[shot.id] + shot.duration
+        lines = sorted(shot.lines, key=lambda ln: ln.start)
+        for i, ln in enumerate(lines):
+            start = offs[shot.id] + ln.start
+            nxt = offs[shot.id] + lines[i + 1].start if i + 1 < len(lines) else shot_end
+            if ln.mode == "vo":
+                prov_name, voice = _voice_for(project, ln.speaker)
+                order = [prov_name] + [p for p in project.config.tts_providers if p != prov_name]
+                wav = adir / f"{shot.id}_L{i + 1:02d}.wav"
+                meta = adir / f"{shot.id}_L{i + 1:02d}.txt"
+                key = f"{prov_name}|{voice}|{ln.style}|{ln.text}"
+                if not (wav.exists() and meta.exists() and meta.read_text(encoding="utf-8") == key):
+                    last_err = None
+                    for name in order:
+                        prov = tts_provider(name)
+                        if not prov.available():
+                            continue
+                        v = voice if name == prov_name else "narrator"
+                        try:
+                            prov.synthesize(TTSRequest(text=ln.text, voice=v, style=ln.style), wav)
+                        except (ProviderError, OSError) as e:
+                            last_err = e
+                            continue
+                        meta.write_text(key, encoding="utf-8")
+                        ledger.record(kind="tts", episode=ep.number, shot=shot.id, tool=name,
+                                      model=prov.model, prompt=ln.text, refs=[], output=wav,
+                                      seconds=audio_duration(wav),
+                                      extra={"voice": v, "style": ln.style, "speaker": ln.speaker})
+                        break
+                    else:
+                        raise ProviderError(f"{shot.id} line {i + 1}: no TTS provider worked ({last_err})")
+                dur = audio_duration(wav)
+                end = start + dur
+                if end > shot_end + 0.25:
+                    log(f"  warning {shot.id} line {i + 1}: voice runs {end - shot_end:.2f}s past the shot")
+                if i + 1 < len(lines):  # don't let a subtitle sit over the next line
+                    end = min(end, max(nxt, start + 0.8))
+                cues.append(Cue(start, end, ln.text, "Dialogue", wav))
+            else:
+                est = max(1.2, len(ln.text) / READ_RATE)
+                cues.append(Cue(start, min(start + est, nxt), ln.text,
+                                "Caption" if ln.mode == "caption" else "Dialogue"))
+    return cues
+
+
+# ----------------------------------------------------------------- subtitles
+def _ts(t: float) -> str:
+    cs = int(round(t * 100))
+    h, cs = divmod(cs, 360000)
+    m, cs = divmod(cs, 6000)
+    s, cs = divmod(cs, 100)
+    return f"{h}:{m:02d}:{s:02d}.{cs:02d}"
+
+
+def wrap_cjk(text: str, width: int) -> str:
+    """Break long lines for a 1080-px-wide frame; prefer breaking after punctuation."""
+    text = text.strip()
+    if len(text) <= width:
+        return text
+    out, cur = [], ""
+    for ch in text:
+        cur += ch
+        if len(cur) >= width or (ch in "，。！？；、…" and len(cur) >= width * 0.6):
+            out.append(cur)
+            cur = ""
+    if cur:
+        out.append(cur)
+    return r"\N".join(out)
+
+
+def _esc(text: str) -> str:
+    return text.replace("\\", "＼").replace("{", "｛").replace("}", "｝")
+
+
+def write_ass(cues: list[Cue], spec: OutputSpec, path: Path) -> Path:
+    per_line = max(8, (spec.width - 2 * 60) // spec.subtitle_font_size)
+    head = f"""[Script Info]
+ScriptType: v4.00+
+PlayResX: {spec.width}
+PlayResY: {spec.height}
+WrapStyle: 2
+ScaledBorderAndShadow: yes
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Dialogue,{spec.subtitle_font},{spec.subtitle_font_size},&H00FFFFFF,&H000000FF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,4,1,2,60,60,{spec.subtitle_margin_v},1
+Style: Caption,{spec.subtitle_font},{int(spec.subtitle_font_size * 1.1)},&H0080F0FF,&H000000FF,&H00000000,&H64000000,-1,0,0,0,100,100,2,0,1,4,1,8,60,60,{int(spec.height * 0.18)},1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+"""
+    rows = [f"Dialogue: 0,{_ts(c.start)},{_ts(c.end)},{c.style},,0,0,0,,{wrap_cjk(_esc(c.text), per_line)}"
+            for c in cues if c.end > c.start]
+    path.write_text(head + "\n".join(rows) + "\n", encoding="utf-8")
+    return path
+
+
+def write_srt(cues: list[Cue], path: Path) -> Path:
+    def ts(t: float) -> str:
+        ms = int(round(t * 1000))
+        h, ms = divmod(ms, 3600000)
+        m, ms = divmod(ms, 60000)
+        s, ms = divmod(ms, 1000)
+        return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
+    blocks = [f"{i}\n{ts(c.start)} --> {ts(c.end)}\n{c.text}\n" for i, c in enumerate(cues, 1)]
+    path.write_text("\n".join(blocks), encoding="utf-8")
+    return path

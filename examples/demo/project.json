@@ -1,0 +1,19 @@
+{
+  "title": "demo_大夜班守則",
+  "language": "zh-Hant",
+  "video_providers": [
+    "mock"
+  ],
+  "image_providers": [
+    "mock"
+  ],
+  "tts_providers": [
+    "mock"
+  ],
+  "route_strategy": "order",
+  "draft_resolution": "360p",
+  "final_resolution": "720p",
+  "takes_per_shot": 1,
+  "budget_usd": 200,
+  "prices": {}
+}

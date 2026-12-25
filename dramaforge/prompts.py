@@ -1,0 +1,74 @@
+"""Turn a Shot + Bible into a provider-neutral generation request.
+
+Rules that keep characters stable across ~70 shots:
+  * character description blocks are pasted verbatim (never paraphrased)
+  * the same reference sheet images go with every shot that features the character
+  * global style + negatives are appended to every prompt
+  * dialogue that will be dubbed with TTS is NOT written into the video prompt;
+    instead we ask for "mouth closed / no dialogue" or an off-face framing, so the
+    video model's own (English-tuned) speech doesn't fight the Mandarin voice-over.
+"""
+from __future__ import annotations
+
+from .providers.base import VideoRequest
+from .project import Project
+from .schema import Shot
+
+SIZE_WORDS = {
+    "ECU": "extreme close-up", "CU": "close-up", "MCU": "medium close-up",
+    "MS": "medium shot", "MLS": "medium long shot", "LS": "long shot",
+    "ELS": "extreme long shot", "OTS": "over-the-shoulder shot", "POV": "point-of-view shot",
+    "INSERT": "insert shot of an object",
+}
+
+
+def build_prompt(project: Project, shot: Shot) -> str:
+    b = project.bible
+    loc = b.location(shot.location)
+    parts = [f"Vertical 9:16 {SIZE_WORDS.get(shot.size, shot.size)}."]
+    if shot.camera:
+        parts.append(f"Camera: {shot.camera}.")
+    parts.append(f"Location: {loc.description}")
+    for i, cid in enumerate(shot.characters, start=1):
+        c = b.character(cid)
+        parts.append(f"Character {i} ({c.name}): {c.description}")
+    parts.append(f"Action: {shot.action}")
+    native = [ln for ln in shot.lines if ln.mode == "native"]
+    vo = [ln for ln in shot.lines if ln.mode == "vo"]
+    if native:
+        for ln in native:
+            who = "narrator" if ln.speaker == "narrator" else b.character(ln.speaker).name
+            parts.append(f'{who} says in Taiwanese Mandarin: "{ln.text}"')
+    elif vo:
+        parts.append("No one speaks on camera; mouths stay closed (voice-over added later).")
+    else:
+        parts.append("No dialogue.")
+    if shot.sfx:
+        parts.append(f"Sound: {shot.sfx}.")
+    parts.append(f"Style: {b.style}")
+    if b.negative:
+        parts.append(f"Avoid: {b.negative}")
+    return " ".join(p.strip() for p in parts if p.strip())
+
+
+def build_request(project: Project, episode: int, shot: Shot, resolution: str) -> VideoRequest:
+    b = project.bible
+    refs: list[str] = []
+    for cid in shot.characters:
+        refs.extend(b.character(cid).ref_images)
+    refs.extend(b.location(shot.location).ref_images)
+    gen = shot.gen_seconds or shot.duration
+    return VideoRequest(
+        episode=episode,
+        shot_id=shot.id,
+        prompt=build_prompt(project, shot),
+        seconds=gen,
+        aspect_ratio="9:16",
+        resolution=resolution,
+        kind=shot.kind,
+        ref_images=[str(project.resolve(r)) for r in refs],
+        first_frame=str(project.resolve(shot.first_frame)) if shot.first_frame else None,
+        last_frame=str(project.resolve(shot.last_frame)) if shot.last_frame else None,
+        want_audio=shot.keep_native_audio or any(ln.mode == "native" for ln in shot.lines),
+        label=f"{shot.size} {shot.id}",
+    )

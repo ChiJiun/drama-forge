@@ -1,0 +1,13 @@
+.env
+__pycache__/
+*.pyc
+*.egg-info/
+.venv/
+# generated media inside example projects
+examples/*/refs/
+examples/*/takes/
+examples/*/audio/
+examples/*/build/
+examples/*/out/
+examples/*/handoff/
+examples/*/log/

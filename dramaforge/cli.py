@@ -1,0 +1,244 @@
+"""dramaforge command line.
+
+  dramaforge init PROJECT --title 名稱
+  dramaforge validate PROJECT [-e 1]
+  dramaforge providers PROJECT                 which providers are usable right now
+  dramaforge plan PROJECT -e 1 [--final]       provider choice + cost estimate per shot
+  dramaforge refs PROJECT                      character sheets / location plates (image provider)
+  dramaforge gen PROJECT -e 1 [--shots S01,S02] [--takes 2] [--final] [--force]
+  dramaforge takes PROJECT -e 1                list takes, review notes, selection
+  dramaforge select PROJECT -e 1 S03 t02 [--trim 0.5]
+  dramaforge build PROJECT -e 1 [--fontsdir DIR]  TTS + subtitles + mix + burn-in -> out/
+  dramaforge check FILE.mp4 [PROJECT]          contest spec check
+  dramaforge ledger PROJECT                    totals from the process log
+  dramaforge archive PROJECT                   zip of process files for the organizer
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import zipfile
+from pathlib import Path
+
+from .assemble import assemble_episode, check_spec
+from .generate import existing_takes, generate_episode
+from .ledger import Ledger
+from .media import MediaError
+from .project import Project
+from .providers import (IMAGE_PROVIDERS, TTS_PROVIDERS, VIDEO_PROVIDERS, image_provider,
+                        tts_provider, video_provider)
+from .providers.base import ImageRequest, ProviderError
+from .router import plan
+from .schema import OutputSpec, SchemaError, validate_episode
+
+
+def _eps(project: Project, n: int | None) -> list[int]:
+    return [n] if n else project.episodes()
+
+
+def cmd_init(a):
+    p = Project.init(a.project, a.title)
+    print(f"initialized {p.root}")
+
+
+def cmd_validate(a):
+    p = Project.load(a.project)
+    bad = 0
+    for n in _eps(p, a.episode):
+        ep = p.load_episode(n)
+        probs = validate_episode(ep, p.bible, p.config.spec)
+        print(f"ep{n:02d} {ep.title}: {len(ep.shots)} shots, {ep.duration:.1f}s"
+              + ("  OK" if not probs else ""))
+        for pr in probs:
+            print("  -", pr)
+        bad += len(probs)
+    sys.exit(1 if bad else 0)
+
+
+def cmd_providers(a):
+    p = Project.load(a.project)
+    for kind, names, make in (("video", VIDEO_PROVIDERS, lambda n: video_provider(n, p.root)),
+                              ("image", IMAGE_PROVIDERS, image_provider),
+                              ("tts", TTS_PROVIDERS, tts_provider)):
+        for n in names:
+            prov = make(n)
+            print(f"{kind:5} {n:13} {'ready' if prov.available() else 'needs key/SDK':14} {prov.model}")
+
+
+def cmd_plan(a):
+    p = Project.load(a.project)
+    res = p.config.final_resolution if a.final else p.config.draft_resolution
+    grand = 0.0
+    for n in _eps(p, a.episode):
+        ep = p.load_episode(n)
+        total = 0.0
+        print(f"ep{n:02d} @ {res}  (x{p.config.takes_per_shot} takes)")
+        for c in plan(p, ep, res):
+            cost = (c.est_cost or 0.0) * p.config.takes_per_shot
+            total += cost
+            print(f"  {c.shot:5} {c.provider or '—':13} {c.gen_seconds or 0:>4.0f}s "
+                  f"{'$%.2f' % cost if c.est_cost is not None else '  n/a':>7}"
+                  + (f"   [{'; '.join(c.reasons)}]" if c.reasons and a.verbose else ""))
+        print(f"  episode estimate ${total:.2f}")
+        grand += total
+    if p.config.budget_usd is not None:
+        spent = Ledger(p.root).total_cost()
+        print(f"budget ${p.config.budget_usd:.2f}, logged so far ${spent:.2f}, this plan ${grand:.2f}")
+
+
+def cmd_refs(a):
+    p = Project.load(a.project)
+    ledger = Ledger(p.root)
+    prov = next((image_provider(n) for n in p.config.image_providers if image_provider(n).available()), None)
+    if prov is None:
+        raise ProviderError("no image provider available")
+    for c in p.bible.characters:
+        for view in ("front", "profile", "full body"):
+            out = p.p("refs", f"{c.id}_{view.replace(' ', '')}.png")
+            if out.exists() and not a.force:
+                continue
+            prompt = (f"Character reference sheet, {view} view, plain neutral background, even light. "
+                      f"{c.description} Style: {p.bible.style}. Avoid: {p.bible.negative}")
+            prov.generate(ImageRequest(prompt=prompt), out)
+            ledger.record(kind="image", episode=None, shot=None, tool=prov.name, model=prov.model,
+                          prompt=prompt, refs=[], output=out)
+            print("  ", out.relative_to(p.root))
+    for loc in p.bible.locations:
+        out = p.p("refs", f"{loc.id}_plate.png")
+        if out.exists() and not a.force:
+            continue
+        prompt = f"Empty location plate, vertical 9:16. {loc.description} Style: {p.bible.style}. Avoid: {p.bible.negative}"
+        prov.generate(ImageRequest(prompt=prompt), out)
+        ledger.record(kind="image", episode=None, shot=None, tool=prov.name, model=prov.model,
+                      prompt=prompt, refs=[], output=out)
+        print("  ", out.relative_to(p.root))
+    print("Add the sheets you approve to bible.json ref_images.")
+
+
+def cmd_gen(a):
+    p = Project.load(a.project)
+    res = p.config.final_resolution if a.final else p.config.draft_resolution
+    for n in _eps(p, a.episode):
+        ep = p.load_episode(n)
+        print(f"ep{n:02d}: generating @ {res}")
+        generate_episode(p, ep, resolution=res, takes=a.takes or p.config.takes_per_shot,
+                         only=a.shots.split(",") if a.shots else None, force=a.force)
+        pending = [s.id for s in ep.shots if not s.selected_take]
+        print(f"  selected {len(ep.shots) - len(pending)}/{len(ep.shots)}"
+              + (f"; waiting: {', '.join(pending)}" if pending else ""))
+
+
+def cmd_takes(a):
+    p = Project.load(a.project)
+    ep = p.load_episode(a.episode)
+    for s in ep.shots:
+        print(f"{s.id} ({s.duration}s) selected={s.selected_take or '—'}")
+        for t in existing_takes(p, ep.number, s):
+            side = t.with_suffix(".json")
+            meta = json.loads(side.read_text(encoding="utf-8")) if side.exists() else {}
+            print(f"   {t.name}  {meta.get('provider', '?'):12} review={meta.get('review') or 'ok'}")
+
+
+def cmd_select(a):
+    p = Project.load(a.project)
+    ep = p.load_episode(a.episode)
+    shot = next(s for s in ep.shots if s.id == a.shot)
+    take = next((t for t in existing_takes(p, ep.number, shot) if t.stem == a.take), None)
+    if take is None:
+        raise SystemExit(f"no take {a.take} for {a.shot}")
+    shot.selected_take = str(take.relative_to(p.root))
+    if a.trim is not None:
+        shot.trim_start = a.trim
+    p.save_episode(ep)
+    print(f"{a.shot} -> {shot.selected_take} (trim {shot.trim_start}s)")
+
+
+def cmd_build(a):
+    p = Project.load(a.project)
+    for n in _eps(p, a.episode):
+        ep = p.load_episode(n)
+        probs = validate_episode(ep, p.bible, p.config.spec)
+        if probs and not a.force:
+            raise SystemExit("validate failed:\n  " + "\n  ".join(probs))
+        out = assemble_episode(p, ep, fontsdir=a.fontsdir)
+        issues = check_spec(out, p.config.spec)
+        print("  spec:", "OK" if not issues else "; ".join(issues))
+
+
+def cmd_check(a):
+    spec = Project.load(a.project).config.spec if a.project else OutputSpec()
+    issues = check_spec(Path(a.file), spec)
+    print("OK" if not issues else "\n".join(issues))
+    sys.exit(1 if issues else 0)
+
+
+def cmd_ledger(a):
+    led = Ledger(Project.load(a.project).root)
+    rows = led.entries()
+    by: dict[str, list] = {}
+    for r in rows:
+        by.setdefault(f"{r['kind']}:{r['tool']}", []).append(r)
+    for k, rs in sorted(by.items()):
+        secs = sum(r.get("seconds") or 0 for r in rs)
+        cost = sum(r.get("cost_usd") or 0 for r in rs)
+        used = sum(1 for r in rs if r.get("selected"))
+        print(f"{k:28} calls={len(rs):4} used={used:4} seconds={secs:8.1f} est=${cost:.2f}")
+    print(f"total est ${led.total_cost():.2f}  ({led.csv.relative_to(led.root)})")
+
+
+def cmd_archive(a):
+    p = Project.load(a.project)
+    out = p.p("out", f"{p.config.title}_process_files.zip")
+    keep = ["project.json", "bible.json", "episodes", "refs", "takes", "audio", "handoff", "log", "out"]
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        for k in keep:
+            base = p.p(k)
+            files = [base] if base.is_file() else sorted(x for x in base.rglob("*") if x.is_file())
+            for f in files:
+                if f == out:
+                    continue
+                z.write(f, f.relative_to(p.root))
+        for f in sorted(p.p("build").rglob("*.ass")) + sorted(p.p("build").rglob("*.srt")):
+            z.write(f, f.relative_to(p.root))
+    print(f"wrote {out.relative_to(p.root)}")
+
+
+def main(argv: list[str] | None = None) -> None:
+    ap = argparse.ArgumentParser(prog="dramaforge", description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    def add(name, fn, *, ep=False, ep_required=False):
+        sp = sub.add_parser(name)
+        sp.add_argument("project")
+        if ep or ep_required:
+            sp.add_argument("-e", "--episode", type=int, required=ep_required)
+        sp.set_defaults(fn=fn)
+        return sp
+
+    sp = add("init", cmd_init); sp.add_argument("--title", required=True)
+    add("validate", cmd_validate, ep=True)
+    add("providers", cmd_providers)
+    sp = add("plan", cmd_plan, ep=True); sp.add_argument("--final", action="store_true"); sp.add_argument("-v", "--verbose", action="store_true")
+    sp = add("refs", cmd_refs); sp.add_argument("--force", action="store_true")
+    sp = add("gen", cmd_gen, ep=True)
+    sp.add_argument("--shots"); sp.add_argument("--takes", type=int)
+    sp.add_argument("--final", action="store_true"); sp.add_argument("--force", action="store_true")
+    add("takes", cmd_takes, ep_required=True)
+    sp = add("select", cmd_select, ep_required=True)
+    sp.add_argument("shot"); sp.add_argument("take"); sp.add_argument("--trim", type=float)
+    sp = add("build", cmd_build, ep=True); sp.add_argument("--fontsdir"); sp.add_argument("--force", action="store_true")
+    sp = sub.add_parser("check"); sp.add_argument("file"); sp.add_argument("project", nargs="?"); sp.set_defaults(fn=cmd_check)
+    add("ledger", cmd_ledger)
+    add("archive", cmd_archive)
+
+    a = ap.parse_args(argv)
+    try:
+        a.fn(a)
+    except (SchemaError, ProviderError, MediaError) as e:
+        raise SystemExit(f"error: {e}")
+
+
+if __name__ == "__main__":
+    main()
