@@ -173,10 +173,10 @@ def cmd_refs(a):
         raise ProviderError("no image provider available")
     waiting = 0
 
-    def make(prompt, out):
+    def make(prompt, out, aspect="9:16"):
         nonlocal waiting
         try:
-            prov.generate(ImageRequest(prompt=prompt), out)
+            prov.generate(ImageRequest(prompt=prompt, aspect_ratio=aspect), out)
         except NotReady:
             waiting += 1
             return
@@ -193,8 +193,8 @@ def cmd_refs(a):
         prompt = (f"Character turnaround reference sheet of the same person: front close-up, three-quarter "
                   f"view, side profile and full body, arranged side by side on a plain light-grey background, "
                   f"even soft light, no text labels. {c.description.rstrip('.')}. "
-                  f"Style: {p.bible.style}. Avoid: {p.bible.negative}")
-        make(prompt, out)
+                  f"Style: {p.bible.style.replace('vertical 9:16 ', '')}. Avoid: {p.bible.negative}")
+        make(prompt, out, aspect="16:9")
     for loc in p.bible.locations:
         out = p.p("refs", f"{loc.id}_plate.png")
         if out.exists() and not a.force:
