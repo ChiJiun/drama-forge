@@ -113,6 +113,17 @@ class PipelineTest(unittest.TestCase):
         self.assertIn("ep01_S01_t01", st["batch"].read_text(encoding="utf-8"))
         self.assertTrue(build_board(self.p, ep).exists())
 
+    def test_budget_guard_stops_before_spending(self):
+        from dramaforge.generate import BudgetExceeded
+        self.p.config.budget_usd = 0.5
+        self.p.config.prices = {"mock:360p": 0.1}  # 3 s shot = $0.30, second shot would pass $0.50
+        ep = self.p.load_episode(1)
+        with self.assertRaises(BudgetExceeded):
+            generate_episode(self.p, ep, resolution="360p", takes=1, only=["S01", "S02"],
+                             log=lambda *_: None)
+        self.assertIsNotNone(ep.shots[0].selected_take)
+        self.assertIsNone(ep.shots[1].selected_take)
+
     def test_wrap_cjk(self):
         self.assertEqual(wrap_cjk("短句", 14), "短句")
         self.assertIn(r"\N", wrap_cjk("這是一個非常非常非常非常非常長的句子需要被換行", 14))

@@ -15,6 +15,10 @@ from .router import choose
 from .schema import Episode, Shot
 
 
+class BudgetExceeded(ProviderError):
+    pass
+
+
 def existing_takes(project: Project, ep: int, shot: Shot) -> list[Path]:
     d = project.takes_dir(ep, shot.id)
     return sorted(p for p in d.iterdir() if p.suffix in {".mp4", ".mov", ".webm"})
@@ -96,6 +100,13 @@ def generate_shot(project: Project, ep: Episode, shot: Shot, *, resolution: str,
             if choice.provider is None:
                 log(f"  {shot.id}: no provider can do this shot -> {'; '.join(choice.reasons)}")
                 return made
+            budget_usd = project.config.budget_usd
+            if budget_usd is not None and choice.est_cost:
+                spent = ledger.total_cost()
+                if spent + choice.est_cost > budget_usd:
+                    log(f"  {shot.id}: stopped, budget ${budget_usd:.2f} would be exceeded "
+                        f"(logged ${spent:.2f} + this take ${choice.est_cost:.2f})")
+                    raise BudgetExceeded(f"budget ${budget_usd:.2f} reached")
             prov = video_provider(choice.provider, project.root)
             req = build_request(project, ep.number, shot, resolution)
             req.seconds = choice.gen_seconds or req.seconds
@@ -119,7 +130,10 @@ def generate_shot(project: Project, ep: Episode, shot: Shot, *, resolution: str,
                               seconds=req.seconds, extra={"error": str(e)[:500]})
                 tried.add(choice.provider)
                 continue
-            cost = res.cost_usd if res.cost_usd is not None else choice.est_cost
+            if f"{choice.provider}:{resolution}" in project.config.prices:
+                cost = choice.est_cost  # the project's own price table wins
+            else:
+                cost = res.cost_usd if res.cost_usd is not None else choice.est_cost
             issues, warnings = review_take(res.path, shot)
             sidecar = {"provider": choice.provider, "model": res.model, "request": asdict(req),
                        "cost_usd": cost, "review": issues, "warnings": warnings, "raw": res.raw}
