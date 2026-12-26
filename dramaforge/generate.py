@@ -17,7 +17,8 @@ from .media import MediaError, analyze, extract_frame, letterbox, require_ffmpeg
 from .project import Project
 from .prompts import build_request
 from .providers import video_provider
-from .providers.base import AccountError, NotReady, ProviderError, VideoRequest, VideoResult, resolution_lines
+from .providers.base import AccountError, NotReady, ProviderError, SubmitUnclear, VideoRequest, VideoResult, \
+    resolution_lines
 from .providers.fal_seedance import MAX_COLLECTS, job_path, read_job, write_job
 from .providers.flow_handoff import VIDEO_EXT
 from .router import Choice, choose
@@ -215,7 +216,6 @@ class _Live:
 
     def __init__(self, project: Project, ep: Episode, reload: bool = False):
         self.project, self.ep = project, ep
-        self.settings = project.p("project.json").read_bytes()
         self.known = None if reload else self._read()
         self.sync()
 
@@ -249,7 +249,7 @@ class _Live:
         self.known = self._read()
 
     def settings_changed(self) -> bool:
-        return self.project.p("project.json").read_bytes() != self.settings
+        return self.project.p("project.json").read_bytes() != self.project.settings
 
 
 def _content(shot: Shot) -> dict:
@@ -427,7 +427,7 @@ def generate_shot(project: Project, live: _Live, shot: Shot, *, resolution: str,
     if choice.paid:
         require_ffmpeg()  # a clip we can't review is money wasted
     budget = missing + max(0, project.config.auto_retry)
-    good = 0
+    good, picked = 0, False
     while good < missing and budget > 0:
         budget -= 1
         _check_budget(project, shot, choice, ledger, log)
@@ -437,6 +437,8 @@ def generate_shot(project: Project, live: _Live, shot: Shot, *, resolution: str,
         out = next_take_path(project, ep.number, shot, choice.provider)
         try:
             res = prov.generate(req, out)
+        except SubmitUnclear:
+            raise  # stops the whole run: one job to look into, not one per shot
         except NotReady as e:
             log(f"  {shot.id}: {e}")
             return made
@@ -454,16 +456,19 @@ def generate_shot(project: Project, live: _Live, shot: Shot, *, resolution: str,
             cost = choice.est_cost  # the project's own price table wins
         else:
             cost = res.cost_usd if res.cost_usd is not None else choice.est_cost
-        was = _content(shot)
+        was, before = _content(shot), shot.selected_take
         try:
             ok = _file_take(project, live, shot, choice.provider, req, res, cost, ledger, log)
         except NotReady as e:
             log(f"  {shot.id}: {e}")
             return made
         made.append(res.path)
+        live.sync()  # the review took a while too
         if _content(shot) != was or live.settings_changed():
             return made  # the shot or the settings are not what this run started with
-        if ok:
+        ours = res.path.relative_to(project.root).as_posix() if ok else None
+        picked = picked or shot.selected_take not in (None, before, ours)
+        if ok or picked:  # the user's own pick stands in for a failed take: no retry
             good += 1
             reselect = False
         elif budget > 0:
@@ -472,15 +477,15 @@ def generate_shot(project: Project, live: _Live, shot: Shot, *, resolution: str,
 
 
 def generate_episode(project: Project, ep: Episode, *, resolution: str, takes: int,
-                     only: list[str] | None = None, force: bool = False, reload: bool = False, log=print) -> None:
-    """`reload`: `ep` was loaded before we had the lock, so take everything from its file again."""
+                     only: list[str] | None = None, force: bool = False, reload: bool = False, log=print) -> bool:
+    """`reload`: `ep` was loaded before we had the lock, so take everything from its file again.
+    Returns False if project.json changed: `project` is out of date and nothing more may be made with it."""
     ledger = Ledger(project.root)
     with _only_one_gen(project):
         live = _Live(project, ep, reload)
         for shot_id in [s.id for s in ep.shots]:
             live.sync()
             if live.settings_changed():
-                log("  project.json was changed while running: stopped here, run `gen` again to go on")
                 break
             shot = next((s for s in ep.shots if s.id == shot_id), None)
             if shot is None or (only and shot.id not in only):
@@ -490,3 +495,8 @@ def generate_episode(project: Project, ep: Episode, *, resolution: str, takes: i
                 continue
             generate_shot(project, live, shot, resolution=resolution, takes=takes, ledger=ledger,
                           reselect=force, log=log)
+        else:
+            if not live.settings_changed():  # it may have changed during the last shot
+                return True
+        log("  project.json was changed while running: stopped here, run `gen` again to go on")
+        return False

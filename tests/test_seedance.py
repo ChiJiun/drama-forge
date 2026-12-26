@@ -3,11 +3,13 @@
 fal is faked at the HTTP layer; nothing here needs a key or spends money.
 Tests that make a clip need ffmpeg, like test_pipeline.
 """
+import contextlib
 import io
 import json
 import os
 import shutil
 import socket
+import ssl
 import tempfile
 import unittest
 import urllib.error
@@ -173,11 +175,12 @@ class SeedanceTest(unittest.TestCase):
     def test_unclear_submit_never_falls_through_to_another_paid_provider(self):
         self.p.config.video_providers = ["seedance-fal", "seedance-2.5-fal"]
         fal = FakeFal()
-        for error in (TimeoutError("read"), urllib.error.HTTPError(Q, 502, "x", None, io.BytesIO(b""))):
-            fal.submit_error = error
-            with fal.patch():
-                for _ in range(2):  # the second run must not submit again either
-                    self.gen("P01")
+        fal.submit_error = TimeoutError("read")
+        with fal.patch():
+            with self.assertRaises(NotReady):
+                self.gen("P01")
+            for _ in range(2):  # later runs must not submit again either
+                self.gen("P01")
         self.assertEqual(len(fal.submits), 1)
         self.assertEqual(next_steps(self.p)[0].kind, "human")
 
@@ -376,6 +379,100 @@ class SeedanceTest(unittest.TestCase):
         self.assertEqual(len(fal.submits), 1)
         self.assertIsNotNone(self.ep.shots[0].selected_take)
 
+    def test_settings_changed_in_one_episode_stop_the_next_ones(self):
+        """`gen` without -e, changed during a middle shot or the last one of episode 1."""
+        root = self.p.root
+        main(["workflow", str(root), "seedance"])
+        settings = (root / "project.json").read_bytes()
+
+        def lower_budget():
+            data = json.loads(settings)
+            (root / "project.json").write_text(json.dumps({**data, "budget_usd": 0.01}), encoding="utf-8")
+
+        def to_flow():
+            main(["workflow", str(root), "flow"])
+        clip = self.clip()
+        for shots, change in ((2, lower_budget), (1, lower_budget), (2, to_flow), (1, to_flow)):
+            with self.subTest(shots=shots, change=change.__name__):
+                (root / "project.json").write_bytes(settings)
+                shutil.rmtree(root / "takes")
+                for n in (1, 2):
+                    ep = Project.load(POC).load_episode(1)
+                    ep.number, ep.shots = n, ep.shots[:shots]
+                    self.p.save_episode(ep)
+                fal = FakeFal(clip)
+
+                def download(url, change=change):
+                    change()
+                    return clip
+                fal.download = download
+                out = io.StringIO()
+                with fal.patch(), contextlib.redirect_stdout(out):
+                    main(["gen", str(root)])
+                self.assertEqual(len(fal.submits), 1)
+                self.assertEqual(self.p.load_episode(1).shots[0].selected_take, "takes/ep01/P01/t01.mp4")
+                self.assertEqual(out.getvalue().count("project.json was changed"), 1)
+                self.assertNotIn("ep02", out.getvalue())
+
+    def test_settings_changed_after_loading_are_never_ignored(self):
+        """What counts is the file the project was loaded from, not the one found when an episode starts."""
+        fal = FakeFal(self.clip())
+        main(["workflow", str(self.p.root), "seedance-2.5-fal"])
+        with fal.patch():
+            self.gen("P01")
+        self.assertEqual(fal.submits, [])
+
+    def gen_reviewed(self, takes, *reviews):
+        """`gen` P01 where each review gives (issues, take the user picks meanwhile)."""
+        self.ep.shots[0].selected_take = None
+        self.p.save_episode(self.ep)
+        shutil.rmtree(self.p.root / "takes")
+        fal, left = FakeFal(), list(reviews)
+
+        def review(path, shot):
+            issues, pick = left.pop(0)
+            if pick:
+                main(["select", str(self.p.root), "-e", "1", "P01", pick])
+            return issues, []
+        with fal.patch(), mock.patch("dramaforge.generate.review_take", side_effect=review):
+            generate_episode(self.p, self.ep, resolution="360p", takes=takes, only=["P01"], log=QUIET)
+        return len(fal.submits), self.p.load_episode(1).shots[0].selected_take
+
+    def test_no_paid_retry_once_the_user_picked_a_take(self):
+        self.assertEqual(self.p.config.auto_retry, 1)
+        bad, none, t01, t02 = ["hard cut"], None, "takes/ep01/P01/t01.mp4", "takes/ep01/P01/t02.mp4"
+        for takes, reviews, expect in (
+                (1, [(bad, none), ([], none)], (2, t02)),  # nobody picked: retry
+                (1, [(bad, "t01"), ([], none)], (1, t01)),
+                # --takes 2: the second take was asked for, a retry on top of it was not
+                (2, [(bad, "t01"), (bad, none), ([], none)], (2, t01)),
+                (2, [([], none), (bad, "t02"), ([], none)], (2, t02)),
+                (2, [([], none), (bad, none), ([], none)], (3, t01))):  # t01 is gen's own pick, not the user's
+            with self.subTest(takes=takes, reviews=reviews):
+                self.assertEqual(self.gen_reviewed(takes, *reviews), expect)
+
+    def test_bad_certificate_means_nothing_was_sent(self):
+        fal = FakeFal()
+        fal.submit_error = urllib.error.URLError(ssl.SSLCertVerificationError("self-signed certificate"))
+        with fal.patch(), self.assertRaises(AccountError):
+            self.gen()
+        self.assertEqual(len(fal.submits), 1)
+        self.assertEqual(list(self.p.root.rglob(".*.fal-job")), [])
+        self.assertIn("nothing was sent", next_steps(self.p)[0].what)
+
+    def test_unclear_submit_stops_everything_at_the_first_shot(self):
+        for error in (urllib.error.HTTPError(Q, 503, "x", None, io.BytesIO(b"")), TimeoutError("read"),
+                      urllib.error.URLError(ssl.SSLError("bad record mac"))):
+            shutil.rmtree(self.p.root / "takes")
+            fal = FakeFal()
+            fal.submit_error = error
+            with self.subTest(error=error), fal.patch():
+                with self.assertRaisesRegex(ProviderError, "may have been charged"):
+                    self.gen()
+                self.assertEqual(len(fal.submits), 1)
+                self.assertEqual(len(list(self.p.root.rglob(".*.fal-job"))), 1)
+                self.assertEqual(next_steps(self.p)[0].kind, "human")
+
     def test_offline_stops_everything_once(self):
         fal = FakeFal()
         fal.submit_error = urllib.error.URLError(socket.gaierror("no dns"))
@@ -447,7 +544,8 @@ class SeedanceTest(unittest.TestCase):
             with self.subTest(first=first, delete=delete), fal.patch():
                 for name in (first, other):
                     self.p.config.video_providers = [name]
-                    self.gen(shot.id)
+                    with contextlib.suppress(NotReady):  # the hanging submit ends that run
+                        self.gen(shot.id)
                 if delete:
                     next(self.p.takes_dir(1, shot.id).glob(".*.fal-job")).unlink()
                 card = next(c for c in todo(load_cards(self.p)) if shot.id in c["card"])
@@ -660,6 +758,19 @@ class SeedanceTest(unittest.TestCase):
         step = next_steps(self.p)[0]
         self.assertEqual(step.kind, "human")
         self.assertIn("P01 are not on this machine", step.what)
+
+    # ---- process log
+    def test_old_windows_paths_are_still_marked_as_used(self):
+        ledger = Ledger(self.p.root)
+        for name in ("a", "b"):
+            f = self.p.audio_dir(1) / f"{name}.wav"
+            f.write_bytes(b"x")
+            ledger.record(kind="tts", episode=1, shot="P01", tool="mock", model="m", prompt="p", refs=[], output=f)
+        rows = [{**r, "output": r["output"].replace("/", "\\")} for r in ledger.entries()]
+        ledger.jsonl.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+        for used in ("audio/ep01/a.wav", "audio\\ep01\\a.wav"):  # an old project's picks have old paths too
+            ledger.mark_selected({used})
+            self.assertEqual([r["selected"] for r in ledger.entries()], [True, False])
 
     # ---- whole path
     def test_generate_with_seedance_records_portable_paths(self):

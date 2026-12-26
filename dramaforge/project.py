@@ -28,6 +28,7 @@ class Project:
     root: Path
     config: ProjectConfig
     bible: Bible
+    settings: bytes = b""  # project.json as `config` was read from it, to notice later changes
 
     # ---- paths
     def p(self, *parts: str) -> Path:
@@ -86,11 +87,12 @@ class Project:
     @staticmethod
     def load(root: str | Path) -> "Project":
         root = Path(root).resolve()
+        settings = (root / "project.json").read_bytes()  # first: a change in between must show up later
         cfg = ProjectConfig.from_dict(load_json(root / "project.json"))
         bible = Bible.from_dict(load_json(root / "bible.json"))
         for d in SUBDIRS:
             (root / d).mkdir(parents=True, exist_ok=True)
-        return Project(root=root, config=cfg, bible=bible)
+        return Project(root=root, config=cfg, bible=bible, settings=settings)
 
     @staticmethod
     def init(root: str | Path, title: str) -> "Project":
