@@ -61,8 +61,11 @@ def _needed(project: Project, c: dict, episodes: dict) -> bool:
     card was written: making it would waste credits. An upscale is for the picked take only."""
     if c["type"] == "upscale" and not project.config.flow_upscale:
         return False
-    if c["type"] == "image":
-        return True
+    if c["type"] == "image":  # of somebody or some place still in the bible, without a picture from elsewhere
+        x = next((x for x in [*project.bible.characters, *project.bible.locations]
+                  if c["card"] in (f"img_{x.id}_sheet", f"img_{x.id}_plate")), None)
+        return x is not None and (not x.ref_images or c["target"] in x.ref_images
+                                  or not all(project.resolve(r).exists() for r in x.ref_images))
     if c["type"] == "upscale":
         n, shot_id = c["episode"], c["shot"]
     else:
@@ -251,6 +254,24 @@ def account_label(project: Project, c: dict) -> str:
     return "最早的帳號（當時沒有取名）" if project.config.account else ""
 
 
+def _which(project: Project, c: dict) -> int:
+    """The how-manieth clip of its shot that account made: other tools and accounts count the takes on."""
+    source, n = project.resolve(c["source"]), 0
+    for side in sorted(source.parent.glob("t[0-9][0-9].json")):
+        meta = json.loads(side.read_text(encoding="utf-8"))
+        n += meta.get("provider") == "flow" and (meta.get("raw") or {}).get("account", "") == c.get("account", "")
+        if side.stem == source.stem:
+            break
+    return max(n, 1)
+
+
+def _action(prompt: str) -> str:
+    """The part of a prompt that tells one shot from another; the start is the same style text for all."""
+    text = prompt.partition("Action: ")[2] or prompt
+    line = text.splitlines()[0] if text else ""
+    return line if len(line) <= 90 else line[:90] + "…"
+
+
 def write_batch(project: Project, work: list[dict], credits: float, names: bool = False) -> Path:
     tool = HANDOFF[current_tool(project)].tool
     account = f"（帳號：{project.config.account}）" if project.config.account else ""
@@ -272,7 +293,8 @@ def write_batch(project: Project, work: list[dict], credits: float, names: bool 
         s = c["settings"]
         if c["type"] == "upscale":
             lines += [f"### {i}. {c['card']}", "",
-                      f"- 在 Flow {account_label(project, c)}找到這個鏡頭（prompt 開頭：「{c['prompt'][:60]}…」）",
+                      f"- 在 Flow {account_label(project, c)}找到這個鏡頭：prompt 裡有「{_action(c['prompt'])}」；"
+                      f"同一鏡做過好幾次時，是這個帳號第 {_which(project, c)} 次做的那一支",
                       f"- Upscale → {s['resolution']}（0 點），下載", ""]
             continue
         head = (f"- {s['mode']} · {s['aspect_ratio']} · {s['duration_seconds']} 秒 · {s['resolution']}"
@@ -308,7 +330,7 @@ AGENT_PROMPT = """# 給瀏覽器 agent 的 Flow 操作說明
 5. 一次只生成一支；生成完直接下載，接著做下一張。要不要改檔名，看 BATCH.md 最上面的說明。
 6. 畫面明顯壞掉（多手指、臉跑掉、有字或浮水印）也照樣下載，審片由 drama-forge 和使用者決定。
 
-每張升級卡（C 段）：在專案裡找到 prompt 開頭相符的鏡頭 → Upscale → 1080p → 下載。10 秒內的鏡頭升級不扣點。
+每張升級卡（C 段）：在專案裡找到 prompt 有卡上那段動作的鏡頭 → Upscale → 1080p → 下載。10 秒內的鏡頭升級不扣點。
 卡上寫的帳號不是目前登入的帳號時，跳過那一張，最後回報使用者要換到哪個帳號做。
 
 全部做完（或停下）時，回報：做了哪幾張、剩哪幾張、目前剩多少額度（Flow 右上角設定可看）。
@@ -340,7 +362,7 @@ GEMINI_PROMPT = """# 給瀏覽器 agent 的 Gemini App 操作說明
 
 
 UPSCALE_IN_FLOW = """
-升級卡（C 段）不在 Gemini 做：到 Google Flow（labs.google/flow）卡上寫的帳號，找到 prompt 開頭相符的鏡頭
+升級卡（C 段）不在 Gemini 做：到 Google Flow（labs.google/flow）卡上寫的帳號，找到 prompt 有卡上那段動作的鏡頭
 → Upscale → 1080p → 下載，檔名改成卡片名稱。10 秒內的鏡頭升級不扣點。那個帳號沒有登入就跳過，回報使用者。
 """
 
@@ -436,6 +458,13 @@ def ingest(project: Project, src_dir: Path, *, dry_run: bool = False,
     files = [f for f in files if kinds[f] is not None]
     files.sort(key=lambda f: f.stat().st_mtime)
     left = list(cards)
+    for f in [f for f in files if kinds[f][0] == "video"]:
+        try:
+            if "width" not in summary(f):  # sound only
+                files.remove(f)
+                res.skipped.append(f.name)
+        except MediaError:
+            pass  # reported below, unless its name says which card it is for
 
     def place(f: Path, c: dict) -> None:
         res.matched.append((f.name, c["card"]))

@@ -5,6 +5,7 @@ Traditional Chinese subtitles burned into the picture.
 """
 from __future__ import annotations
 
+import os
 import subprocess
 from pathlib import Path
 
@@ -40,6 +41,7 @@ def normalize_clip(src: Path, dst: Path, *, start: float, duration: float, spec:
     else:
         vf = (f"scale={W}:{H}:force_original_aspect_ratio=increase:flags=lanczos,"
               f"crop={W}:{H},fps={spec.fps},setsar=1,format=yuv420p")
+    vf += f",tpad=stop_mode=clone:stop_duration={duration:.3f}"  # a clip that is too short: hold its last frame
     cmd = ["ffmpeg", "-y", "-loglevel", "error", "-ss", f"{start:.3f}", "-i", str(src)]
     if not has_audio:
         cmd += ["-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000"]
@@ -76,6 +78,15 @@ def build_vo_track(cues, total: float, dst: Path) -> Path:
     return dst
 
 
+def held_seconds(project: Project, shot) -> float:
+    """How long the last frame has to stand still because the clip is too short for its shot (0: not at all)."""
+    try:
+        short = shot.trim_start + shot.duration - summary(project.resolve(shot.selected_take))["duration"]
+    except MediaError:  # an unreadable clip is for `build` to report
+        return 0.0
+    return short if short > 0.15 else 0.0
+
+
 def assemble_episode(project: Project, ep: Episode, *, fontsdir: str | None = None,
                      log=print) -> Path:
     require_ffmpeg()
@@ -89,6 +100,8 @@ def assemble_episode(project: Project, ep: Episode, *, fontsdir: str | None = No
     clips = []
     for s in ep.shots:
         src = project.resolve(s.selected_take)
+        if held := held_seconds(project, s):
+            log(f"  {s.id}: the clip ends {held:.1f}s before the shot does; the last frame is held")
         clips.append(normalize_clip(src, bdir / f"{s.id}", start=s.trim_start, duration=s.duration,
                                     spec=spec, keep_audio=s.keep_native_audio))
     # 2) concat (all intermediates share codec params)
@@ -129,8 +142,13 @@ def assemble_episode(project: Project, ep: Episode, *, fontsdir: str | None = No
     cmd += ["-filter_complex", ";".join(fc), "-map", "[v]", "-map", "[a]",
             "-c:v", spec.video_codec, "-preset", spec.preset, "-crf", str(spec.crf), "-pix_fmt", "yuv420p",
             "-profile:v", "high", "-r", str(spec.fps), "-c:a", "aac", "-b:a", spec.audio_bitrate,
-            "-ar", "48000", "-movflags", "+faststart", "-t", f"{total:.3f}", str(out)]
+            "-ar", "48000", "-movflags", "+faststart", "-t", f"{total:.3f}", "final.mp4"]
     _run(cmd, cwd=bdir)
+    try:
+        os.replace(bdir / "final.mp4", out)  # only a finished file counts as built
+    except OSError as e:
+        raise MediaError(f"can't replace {out}: close the player that has it open, then build again. "
+                         f"The new cut is ready in {bdir / 'final.mp4'} ({e.strerror})") from e
 
     # 5) mark the takes that made the cut in the process log
     Ledger(project.root).mark_selected(
