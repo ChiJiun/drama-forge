@@ -294,11 +294,13 @@ def cmd_gen(a):
     for n in _eps(p, a.episode):
         ep = p.load_episode(n)
         print(f"ep{n:02d}: generating @ {res}")
-        generate_episode(p, ep, resolution=res, takes=a.takes or p.config.takes_per_shot,
-                         only=a.shots.split(",") if a.shots else None, force=a.force, reload=True)
+        go_on = generate_episode(p, ep, resolution=res, takes=a.takes or p.config.takes_per_shot,
+                                 only=a.shots.split(",") if a.shots else None, force=a.force, reload=True)
         pending = [s.id for s in ep.shots if not s.selected_take]
         print(f"  selected {len(ep.shots) - len(pending)}/{len(ep.shots)}"
               + (f"; waiting: {', '.join(pending)}" if pending else ""))
+        if not go_on:  # `p` holds the old settings: never buy the next episode with them
+            break
 
 
 def cmd_takes(a):

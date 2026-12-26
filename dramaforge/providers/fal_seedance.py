@@ -30,13 +30,14 @@ import json
 import mimetypes
 import os
 import socket
+import ssl
 import time
 import urllib.error
 import urllib.request
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from .base import AccountError, Capabilities, NotReady, ProviderError, VideoRequest, VideoResult, env
+from .base import AccountError, Capabilities, NotReady, ProviderError, SubmitUnclear, VideoRequest, VideoResult, env
 
 QUEUE = "https://queue.fal.run"
 POLL_SECONDS = 5
@@ -186,7 +187,7 @@ class FalSeedanceVideo:
                 if not isinstance(e, urllib.error.HTTPError) or e.code == 429:
                     raise AccountError(f"can't reach fal or it is refusing requests for now, nothing was sent: {e}") from e
                 raise ProviderError(f"fal did not take the request: {e} {detail}") from e
-            raise NotReady(self._stuck_message(job_file, f"no clear answer from fal ({e!r})")) from e
+            raise SubmitUnclear(self._stuck_message(job_file, f"no clear answer from fal ({e!r})")) from e
         return self.collect(out)
 
     @staticmethod
@@ -266,4 +267,6 @@ class FalSeedanceVideo:
 def _surely_not_accepted(e: Exception) -> bool:
     if isinstance(e, urllib.error.HTTPError):
         return 400 <= e.code < 500 and e.code != 408
-    return isinstance(e, urllib.error.URLError) and isinstance(e.reason, (socket.gaierror, ConnectionRefusedError))
+    # a bad certificate ends the handshake, before the request goes out
+    return isinstance(e, urllib.error.URLError) and isinstance(
+        e.reason, (socket.gaierror, ConnectionRefusedError, ssl.SSLCertVerificationError))

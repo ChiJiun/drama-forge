@@ -83,7 +83,7 @@ dramaforge workflow PROJECT --account 帳號B --credits 1000   # 換 Flow 帳號
 - 切換時，沒做完的工作卡會改給新工具或新帳號，素材整理到 `handoff/pack/`；新帳號先上傳這個資料夾。
 - 切換後會先收已經做好的東西：付過錢的 Seedance 工作、已下載的 Flow 影片，都不會重做。
 - 切換後 Flow 收件若說無法依下載順序判斷，就把卡片名稱（如 `ep01_S03_t01`）放進檔名再 `ingest`。
-- 同一專案一次只能跑一個 `gen`。執行中可以 `select` 或改分鏡，以檔案裡最新的為準；改了 `project.json`（含切換流程）會在這一鏡做完後停下。
+- 同一專案一次只能跑一個 `gen`。執行中可以 `select` 或改分鏡，以檔案裡最新的為準；改了 `project.json`（含切換流程）或 `bible.json` 會在這一鏡做完後停下。
 - `.fal-job` 是已付費的工作紀錄，不要自己刪。只換某一鏡就在分鏡填 `provider`。
 - 同一集盡量不混用，臉和色調會跑掉。版本與價格見 `docs/07-seedance.md`。
 - 這裡只管影片。`image_providers`、`tts_providers` 若設成付費服務（gemini、elevenlabs），`refs`、`fit`、`build`

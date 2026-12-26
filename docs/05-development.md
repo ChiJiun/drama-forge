@@ -76,6 +76,8 @@ python -m dramaforge archive myshow             # 過程檔 zip
 
 - Windows 11：全套測試通過；含空白與中文的路徑下，`demo` 用 mock 從 refs 跑到 archive 正常。
 - Seedance：獨立流程，用 `workflow` 指令和 Flow 交替；有額度就用、沒有就停。用假的 HTTP 回應測過，**還沒用真的 FAL_KEY 驗證**。
+  `gen` 執行中改了 `project.json`（切流程、調預算）或 `bible.json`，做完手上這一鏡就整個停下，不帶 `-e` 時也不會再做下一集；
+  自動重試途中使用者已手動選片，就不再付費重試；送出結果不明時，第一次就停下整批。
 - 劇本匯入：`import` 會檢查欄位、台詞長度與秒數，有問題就列出來、不寫檔。有畫面文字的鏡頭標成 `still`，由 `textcard` 用真字型排版，不送影片模型，不花錢。
 - 一路執行：`run` 會連續執行 `next` 的指令，停在瀏覽器、審片、使用者同意三種關卡。範例劇本用 mock 從 `import` 跑到規格合格的成片。
 - 搬移：`workflow` 可換工具和帳號名稱，未完成的卡會跟著改，素材整理到 `handoff/pack/`。**Gemini App 的卡沒有在真的網頁上做過**；官方說明沒寫有沒有可見浮水印，第一支要先檢查。

@@ -32,6 +32,10 @@ class NotReady(ProviderError):
     """Raised by hand-off providers when the job was queued but no file exists yet."""
 
 
+class SubmitUnclear(NotReady):
+    """No clear answer to a paid submit: the next shot would most likely end the same way."""
+
+
 def resolution_lines(resolution: str) -> int:
     return 2160 if resolution.lower() == "4k" else int(resolution.rstrip("p"))
 
