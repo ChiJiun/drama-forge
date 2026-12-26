@@ -46,6 +46,9 @@ def lint_episode(project: Project, ep: Episode) -> list[str]:
                     and ln.speaker in s.characters and b.character(ln.speaker).show_face:
                 warn.append(f"{where}: {ln.speaker} speaks as voice-over in a {s.size}; viewers expect "
                             "lips to move -> use mode 'native', or frame from behind / off-face")
+    if set(project.config.tts_providers) <= {"mock"} and any(ln.mode == "vo" for s in ep.shots for ln in s.lines):
+        warn.append(f"ep{ep.number:02d}: voice-over lines, but no voice service is set (tts_providers is only 'mock', "
+                    "a test sound)")
     spec = project.config.spec
     if abs(ep.duration - spec.target_seconds) > 6:
         warn.append(f"ep{ep.number:02d}: {ep.duration:.1f}s is far from the {spec.target_seconds}s target")

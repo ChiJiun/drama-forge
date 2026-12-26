@@ -95,6 +95,10 @@ class GeminiOmniTest(unittest.TestCase):
         with self.assertRaisesRegex(ChargedError, "i1"):
             self.run_it(FakeClient(states=["FAILED"]))
         c = FakeClient()
+        c.files.get = mock.Mock(side_effect=[ConnectionError("reset"), NS(state="ACTIVE")])
+        self.run_it(c)  # asks again for a clip that is paid for
+        self.assertEqual((c.creates, c.downloaded), (1, URI))
+        c = FakeClient()
         c.files.upload = mock.Mock(side_effect=ConnectionError("offline"))
         with self.assertRaises(AccountError):  # nothing was sent, and the other shots would fail the same way
             self.run_it(c, kind="ref2v", ref_images=["a.png"], ref_labels=["阿哲"])

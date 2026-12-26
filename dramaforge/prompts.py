@@ -49,7 +49,11 @@ def build_prompt(project: Project, shot: Shot) -> str:
             speaker = None if ln.speaker == "narrator" else b.character(ln.speaker)
             who, voice = (speaker.name, (speaker.voice or {}).get("style")) if speaker else ("narrator", None)
             how = "; ".join(f"{k}: {v}" for k, v in (("voice", voice), ("tone", ln.style)) if v)
-            parts.append(f'{who}{" (" + how + ")" if how else ""} says in Taiwanese Mandarin: "{ln.text}"')
+            unseen = speaker is not None and speaker.id not in shot.characters
+            parts.append(f'{who}{" (" + how + ")" if how else ""} says {"from off screen, not seen, " if unseen else ""}'
+                         f'in Taiwanese Mandarin: "{ln.text}"')
+            if unseen and shot.characters and len(native) == 1:
+                parts.append("Whoever is in the frame listens with a closed mouth.")
     elif vo:
         parts.append("No one speaks on camera; mouths stay closed (voice-over added later).")
     else:

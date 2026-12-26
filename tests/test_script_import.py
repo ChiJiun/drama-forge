@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from dramaforge import script_import
 from dramaforge.cli import main
 from dramaforge.project import Project
 from dramaforge.prompts import build_prompt
@@ -127,7 +128,7 @@ class ScriptImportTest(unittest.TestCase):
             self.assertEqual([(ln.speaker, ln.text) for ln in ep.shots[3].lines], [("c01", "謝謝"), ("c02", "不客氣")])
         _, _, (ep,), _ = parsed("阿哲雙手接過紅包鞠躬", "接 S03，阿哲鞠躬")
         self.assertEqual((ep.shots[3].continue_from, ep.shots[3].action), ("S03", "阿哲鞠躬"))
-        for new in ("延續 S03：阿哲鞠躬", "接鏡頭 S03：阿哲鞠躬", "接上一個鏡頭：阿哲鞠躬", "接 s03：阿哲鞠躬", "接上一鏡：阿哲鞠躬", "「接 S03：」阿哲鞠躬", "**接 S03：**阿哲鞠躬"):
+        for new in ("承上一鏡：阿哲鞠躬", "延續 S03：阿哲鞠躬", "接鏡頭 S03：阿哲鞠躬", "接上一個鏡頭：阿哲鞠躬", "接 s03：阿哲鞠躬", "接上一鏡：阿哲鞠躬", "「接 S03：」阿哲鞠躬", "**接 S03：**阿哲鞠躬"):
             _, _, (ep,), _ = parsed("阿哲雙手接過紅包鞠躬", new)
             self.assertEqual((ep.shots[3].continue_from, ep.shots[3].action), ("S03", "阿哲鞠躬"), new)
         _, _, (ep,), _ = parsed("阿哲雙手接過紅包鞠躬", "接 3 通電話，阿哲鞠躬")
@@ -160,6 +161,50 @@ class ScriptImportTest(unittest.TestCase):
                       shots["S12"])
         self.assertIn("店長 (voice: 熱情，很會凹人; tone: 得意) says", shots["S08"])
         self.assertIn("Avoid: watermark, logo, readable brand names, on-screen text", shots["S12"])  # not "avoid no logo"
+
+    def test_every_field_goes_somewhere(self):
+        """A mark in every field of the template: it reaches the prompts, or is one of the known others."""
+        fields = {"類型與語氣（必填）：輕喜劇": "p", "畫面風格（選填）：寫實": "p", "絕對不要出現的東西（選填）：": "p", "年齡、性別（必填）：21": "p",
+                  "臉與髮型（必填）：黑色": "p", "服裝，含顏色（必填）：": "p", "一個辨識特徵（必填）：": "p", "個性與說話方式（必填）：": "p",
+                  "聲音（選填）：": "p", "地點與時間（必填）：": "p", "一定要有的東西（必填）：": "p", "光線與天氣（選填）：": "p",
+                  "劇名（必填）：": "title"}
+        for label in script_import.WORK + script_import.PERSON + script_import.PLACE:
+            if label not in ("一句話故事", "這次要做的集數"):  # the template says these are for people; and a check
+                key = label.replace(" ", "")
+                self.assertTrue(any(f.replace(" ", "").startswith(key) for f in fields), label)
+        for field, goes in fields.items():
+            self.assertIn(field, EXAMPLE)
+            config, bible, (ep,), _ = parse_script(EXAMPLE.replace(field, field + "記號甲", 1))
+            shots = [build_prompt(mock.Mock(bible=bible), s) for s in ep.shots if s.lines]
+            self.assertTrue(any("記號甲" in x for x in shots) if goes == "p" else "記號甲" in config.title, field)
+        row = "| S03 | 5 | 便利商店 | 店長、阿哲 | 店長笑著雙手遞紅包給阿哲 | 店長〔熱情〕：阿哲，今年辛苦了，年終。 | 無 | 中景 | |"
+        self.assertIn(row, EXAMPLE)
+        new = "| S03 | 5 | 便利商店 | 店長、阿哲 | 店長甲笑 | 店長〔乙熱情〕：阿哲，丙年終。 | 無 | 中景丁 | 戊聲 |"
+        _, bible, (ep,), _ = parse_script(EXAMPLE.replace(row, new))
+        said = build_prompt(mock.Mock(bible=bible), ep.shots[2])
+        for mark in "甲乙丙丁戊":
+            self.assertIn(mark, said)
+        self.assertIn("| T2 | 物件特寫 | |", EXAMPLE)
+        _, _, _, notes = parse_script(EXAMPLE.replace("| T2 | 物件特寫 | |", "| T2 | 物件特寫 | 紙張聲 |"))
+        self.assertIn("S13「紙張聲」", "".join(notes))  # a text card has no sound of its own
+
+    def test_no_retries_means_none(self):
+        field = "- 每鏡最多重生幾次："
+        rest = next(x for x in EXAMPLE.splitlines() if x.startswith(field))
+        for value, tries in (("無", 0), ("沒有", 0), ("0", 0), ("3 次", 3), ("", 2), ("【預設 2 次】", 2)):
+            self.assertEqual(parse_script(EXAMPLE.replace(rest, field + value))[0].auto_retry, tries, value)
+
+    def test_mirrors_and_phone_cameras_are_not_shots(self):
+        for action in ("阿哲對著手機前鏡頭比讚", "阿哲看著眼前鏡子裡的自己", "阿哲把字條貼上鏡子"):
+            _, _, (ep,), _ = parse_script(EXAMPLE.replace("阿哲雙手接過紅包鞠躬", action))
+            self.assertEqual((ep.shots[3].action, ep.shots[3].continue_from), (action, None))
+
+    def test_a_voice_from_outside_the_frame(self):
+        old = "| S04 | 4 | 便利商店 | 阿哲 |"
+        _, bible, (ep,), _ = parse_script(EXAMPLE.replace(old, "| S04 | 4 | 便利商店 | 店長 |"))
+        said = build_prompt(mock.Mock(bible=bible), ep.shots[3])
+        self.assertIn("says from off screen, not seen, in Taiwanese Mandarin", said)
+        self.assertIn("closed mouth", said)
 
     def test_choices_the_program_cannot_carry_out_are_passed_on(self):
         text = EXAMPLE
