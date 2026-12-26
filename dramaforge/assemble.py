@@ -79,7 +79,10 @@ def build_vo_track(cues, total: float, dst: Path) -> Path:
 
 def held_seconds(project: Project, shot) -> float:
     """How long the last frame has to stand still because the clip is too short for its shot (0: not at all)."""
-    short = shot.trim_start + shot.duration - summary(project.resolve(shot.selected_take))["duration"]
+    try:
+        short = shot.trim_start + shot.duration - summary(project.resolve(shot.selected_take))["duration"]
+    except MediaError:  # an unreadable clip is for `build` to report
+        return 0.0
     return short if short > 0.15 else 0.0
 
 
