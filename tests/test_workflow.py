@@ -375,6 +375,10 @@ class WorkflowTest(unittest.TestCase):
         self.assertNotIn("held", self.cli("select", "-e", "1", "P01", "t01"))
         self.assertIn("last frame is held", self.cli("select", "-e", "1", "P01", "t01", "--trim", "3"))
         self.assertIn("last frame is held", self.cli("build", "-e", "1"))
+        for bad in ("60", "-1"):
+            with self.assertRaisesRegex(SystemExit, "error: "):
+                self.cli("select", "-e", "1", "P01", "t01", "--trim", bad)
+        self.assertEqual(self.ep.shots[0].trim_start, 3)
 
     def test_a_finished_episode_in_a_paid_draft_resolution_is_said(self):
         self.keep("P01")
@@ -390,24 +394,66 @@ class WorkflowTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {"FAL_KEY": "x"}):
             step = next_steps(self.p)[0]
             self.assertIn("1 shots are 480p drafts", step.what)
+            self.assertIn("at most US$", step.what)
+            self.assertNotIn("is left", step.what)
+            self.settings(budget_usd=0.01)
+            self.assertIn("only US$0.01 of the limit is left", next_steps(self.p)[0].what)
+            self.settings(video_providers=["flow"], budget_usd=9)
+            self.assertIn("P01: remaking in 720p needs seedance-fal", next_steps(self.p)[0].what)
+            self.settings(video_providers=["seedance-fal"])
             self.assertIn("--final --force --takes 1 --shots P01", step.what)
             self.assertIn("approve", step.command)
             meta["request"]["resolution"] = "720p"
             side.write_text(json.dumps(meta), encoding="utf-8")
             self.assertNotIn("drafts", next_steps(self.p)[0].what)
+            # that one fails the look: the next one is not a draft again
+            self.ep.shots[0].selected_take = None
+            self.p.save_episode(self.ep)
+            Ledger(self.root).record(kind="video", episode=1, shot="P01", tool="seedance-fal", model="m", prompt="", refs=[],
+                                     output=side.with_suffix(".mp4"))
+            step = next_steps(self.p)[0]
+            self.assertEqual(step.kind, "human")
+            self.assertIn("(720p, about US$", step.what)
+            self.assertIn("--final --shots P01", step.command)
+
+    def test_a_cut_that_is_being_played_gives_a_plain_message(self):
+        self.keep("P01")
+        self.pictures()
+        self.settings(video_providers=["mock"], visual_review=False, confirm_final=False)
+        self.cli("gen", "-e", "1")
+        with mock.patch("dramaforge.assemble.os.replace", side_effect=PermissionError(13, "in use")), \
+                self.assertRaisesRegex(SystemExit, "error: can't replace .*close the player"):
+            self.cli("build", "-e", "1")
+        self.assertIn("nothing to do", self.cli("run"))
+
+    def test_free_upscales_wait_while_a_paid_tool_goes_on(self):
+        self.keep("P01", "P02")
+        self.pictures()
+        self.settings(visual_review=False, confirm_final=False, budget_usd=50)
+        self.cli("gen", "-e", "1", "--shots", "P01")
+        self.download("ep01_P01_t01")
+        self.cli("gen", "-e", "1", "--shots", "P01")
+        self.cli("flow", "upscale", "-e", "1")
+        with mock.patch.dict(os.environ, {"FAL_KEY": "x"}):
+            self.cli("workflow", "seedance")
+            self.assertIn("generate 1 shots (P02)", next_steps(self.p)[0].what)
 
     def test_writing_breaks_at_the_comma_and_wide_tables_stay_tables(self):
         def words(*a):
             return [r.split("}")[-1] for r in layout(*a).rows if "\\p1" not in r]
         self.assertEqual(words("告示", "印刷", ["本店監視器24小時錄影中，偷竊者依法究辦"]),
                          ["本店監視器24小時錄影中，", "偷竊者依法究辦"])
-        for cell in ("113年12月31日", "0912-345-678", "晚班 22:00-06:00"):
+        for cell in ("113年12月31日", "0912-345-678", "晚班 22:00-06:00", "大夜班 23:00～07:00", "店長兼任大夜班代理人"):
             sheet = layout("紙張", "印刷表格", ["班表", f"初一：{cell}", "初二：店長"]).rows
             self.assertGreater(sum("\\p1" in r for r in sheet), 4, cell)  # the lines of the table
         sizes = {r.split("\\fs")[1].split("\\")[0] for r in
                  layout("紙張", "印刷", ["1. 不要回頭", "2. 不要應門", "3. 不要說話"]).rows if "\\fs" in r}
         self.assertEqual(len(sizes), 1)
         words("紙張", "印刷表格", ["，甲：乙"])
+        rules = ["一、凌晨三點後不要開後門，也不要回應敲門聲", "二、看到穿雨衣的客人請低頭"]
+        self.assertFalse({"一、", "二、"} & set(words("紙張", "印刷", rules)))
+        self.assertEqual(len({r.split("\\fs")[1].split("\\")[0] for r in
+                              layout("紙張", "印刷", ["①不要回頭", "②不要應門", "③不要說話"]).rows if "\\fs" in r}), 1)
 
     def test_trimming_an_upscaled_take_keeps_the_upscale(self):
         self.keep("P01")
@@ -435,6 +481,9 @@ class WorkflowTest(unittest.TestCase):
         run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=red:s=180x320:d=1", "-frames:v", "1",
              str(folder / "download.png")])
         self.assertIn("STOPPED", self.cli("flow", "ingest", "--from", str(folder)))
+        (folder / "download.png").unlink()
+        run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "sine=d=4", "-c:a", "aac", str(folder / "voice.mp4")])
+        self.assertNotIn("STOPPED", self.cli("flow", "ingest", "--from", str(folder)))
 
     def test_a_named_account_is_not_an_account_error(self):
         self.keep("P01")

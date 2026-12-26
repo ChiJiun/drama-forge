@@ -61,8 +61,9 @@ def _needed(project: Project, c: dict, episodes: dict) -> bool:
     card was written: making it would waste credits. An upscale is for the picked take only."""
     if c["type"] == "upscale" and not project.config.flow_upscale:
         return False
-    if c["type"] == "image":
-        return True
+    if c["type"] == "image":  # of somebody or some place still in the bible
+        return any(c["card"] in (f"img_{x.id}_sheet", f"img_{x.id}_plate")
+                   for x in [*project.bible.characters, *project.bible.locations])
     if c["type"] == "upscale":
         n, shot_id = c["episode"], c["shot"]
     else:
@@ -409,8 +410,6 @@ class _Originals:
     def find(self, f: Path) -> tuple[dict | None, str | None]:
         """(card, None), or (None, why it can't be told); (None, None) for a clip that isn't an upscale."""
         info = summary(f)
-        if "width" not in info:
-            raise MediaError(f"{f.name} has no picture")
         if min(info["width"], info["height"]) < 1000:
             return None, None
         look = fingerprint(f)
@@ -446,6 +445,13 @@ def ingest(project: Project, src_dir: Path, *, dry_run: bool = False,
     files = [f for f in files if kinds[f] is not None]
     files.sort(key=lambda f: f.stat().st_mtime)
     left = list(cards)
+    for f in [f for f in files if kinds[f][0] == "video"]:
+        try:
+            if "width" not in summary(f):  # sound only
+                files.remove(f)
+                res.skipped.append(f.name)
+        except MediaError:
+            pass  # reported below, unless its name says which card it is for
 
     def place(f: Path, c: dict) -> None:
         res.matched.append((f.name, c["card"]))
@@ -495,10 +501,7 @@ def ingest(project: Project, src_dir: Path, *, dry_run: bool = False,
             continue
         if not is_img:
             try:
-                info = summary(f)
-                if "width" not in info:
-                    raise MediaError(f"{f.name} has no picture")
-                dur = info["duration"]
+                dur = summary(f)["duration"]
             except MediaError:
                 res.skipped.append(f.name)
                 continue

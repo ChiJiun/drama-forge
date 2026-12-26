@@ -143,7 +143,11 @@ def assemble_episode(project: Project, ep: Episode, *, fontsdir: str | None = No
             "-profile:v", "high", "-r", str(spec.fps), "-c:a", "aac", "-b:a", spec.audio_bitrate,
             "-ar", "48000", "-movflags", "+faststart", "-t", f"{total:.3f}", "final.mp4"]
     _run(cmd, cwd=bdir)
-    os.replace(bdir / "final.mp4", out)  # only a finished file counts as built
+    try:
+        os.replace(bdir / "final.mp4", out)  # only a finished file counts as built
+    except OSError as e:
+        raise MediaError(f"can't replace {out}: close the player that has it open, then build again. "
+                         f"The new cut is ready in {bdir / 'final.mp4'} ({e.strerror})") from e
 
     # 5) mark the takes that made the cut in the process log
     Ledger(project.root).mark_selected(

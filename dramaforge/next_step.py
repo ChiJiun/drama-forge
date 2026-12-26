@@ -23,8 +23,8 @@ from .generate import committed_cost, open_job, sent_notes
 from .ledger import Ledger
 from .lint import lint_episode
 from .project import Project
-from .providers import image_provider
-from .providers.base import env, resolution_lines
+from .providers import image_provider, video_provider
+from .providers.base import ProviderError, env, resolution_lines
 from .providers.flow_handoff import HANDOFF
 from .providers.fal_seedance import job_blocked, job_stuck
 from .review import approved, failed_looks, not_looked_at, outdated_cards, refused_cards
@@ -93,7 +93,14 @@ def _gen_step(project: Project, n: int, shots: list) -> Step:
     A paid shot is started by itself only once: if that attempt didn't give a usable take,
     a person looks at it before more money goes in."""
     rows = [r for r in Ledger(project.root).entries() if r.get("kind") in {"video", "video-error"}]
-    choices = {s.id: choose(project, n, s, project.config.draft_resolution) for s in shots}
+    # A shot that was already remade in the final resolution doesn't go back to a draft; those come last.
+    remade = {s.id for s in shots if _remade(project, n, s)}
+    drafts = [s for s in shots if s.id not in remade and s.continue_from not in remade]
+    redo = not drafts
+    now = drafts or [s for s in shots if s.id in remade]
+    some, shots = len(now) < len(shots), now
+    choices = {s.id: choose(project, n, s, project.config.final_resolution if redo else project.config.draft_resolution)
+               for s in shots}
     account = rows and (rows[-1].get("extra") or {}).get("account") is True  # in a Flow row it is the account's name
     held: dict[str, str] = {}
     for s in shots:
@@ -109,13 +116,17 @@ def _gen_step(project: Project, n: int, shots: list) -> Step:
         elif s.continue_from in held:  # it has to wait too
             held[s.id] = held[s.continue_from]
     P = project.root
+    final = " --final" if redo else ""
     doable = [s for s in shots if s.id not in held]
     if not doable:
         why = next(iter(held.values()))
         same = [s.id for s in shots if held[s.id] == why]
+        price = [(choices[i].est_cost or 0, choices[i].resolution) for i in same if choices[i].paid]
+        if price:
+            why += f" ({price[0][1]}, about US${sum(c for c, _ in price):.2f} a try)"
         return Step("human", f"ep{n:02d}: {why}. Or switch: `dramaforge workflow {P} flow|gemini-app|seedance`",
-                    f"dramaforge gen {P} -e {n} --shots {','.join(same)}")
-    command = f"dramaforge gen {P} -e {n}" + (" --shots " + ",".join(s.id for s in doable) if held else "")
+                    f"dramaforge gen {P} -e {n}{final} --shots {','.join(same)}")
+    command = f"dramaforge gen {P} -e {n}{final}" + (" --shots " + ",".join(s.id for s in doable) if held or some else "")
     what = f"ep{n:02d}: generate {len(doable)} shots ({', '.join(s.id for s in doable[:6])}{'…' if len(doable) > 6 else ''})"
     known = {s.id for s in project.load_episode(n).shots}
     if lost := sorted({f.parent.name for f in project.p("takes", f"ep{n:02d}").glob("*/.t*.fal-job")} - known):
@@ -153,27 +164,62 @@ def _voice_step(project: Project, ep, what: str, command: str) -> Step:
                 "them (budget_usd doesn't cover voices); ask the user, then run", command)
 
 
+def _remade(project: Project, n: int, shot: Shot) -> bool:
+    """The last paid take of the shot was already made in the final resolution, not as a draft."""
+    draft, final = (choose(project, n, shot, r) for r in (project.config.draft_resolution, project.config.final_resolution))
+    if not (final.paid and draft.resolution) or resolution_lines(final.resolution) <= resolution_lines(draft.resolution):
+        return False
+    rows = [r for r in Ledger(project.root).entries() if r.get("kind") == "video" and r["episode"] == n
+            and r["shot"] == shot.id and r["tool"] == final.provider and r.get("output")]
+    side = project.resolve(rows[-1]["output"]).with_suffix(".json") if rows else None
+    if side is None or not side.exists():
+        return False
+    res = (json.loads(side.read_text(encoding="utf-8")).get("request") or {}).get("resolution")
+    return bool(res) and resolution_lines(res) > resolution_lines(draft.resolution)
+
+
 def _draft_note(project: Project, ep) -> str:
     """What the finished episode still shows in the cheap draft resolution of a paid service."""
     conf = project.config
     want = max("720p", conf.final_resolution, key=resolution_lines)
-    ids, cost, made = [], 0.0, ""
+    here: list[str] = []  # can be remade with the tool in use
+    away: dict[str, list[str]] = {}  # made with another one
+    cost, made = 0.0, ""
     for s in ep.shots:
         side = project.resolve(s.selected_take).with_suffix(".json")
         meta = json.loads(side.read_text(encoding="utf-8")) if side.exists() else {}
         res = (meta.get("request") or {}).get("resolution")
-        if not res:
+        try:
+            caps = video_provider(meta.get("provider"), project.root).caps
+        except ProviderError:
             continue
+        better = caps.fit_resolution(want)
+        if not res or not any(caps.usd_per_second.values()) or not better or resolution_lines(res) >= resolution_lines(better):
+            continue
+        made = res
         c = choose(project, ep.number, s, want)
-        if c.provider == meta.get("provider") and c.paid and resolution_lines(res) < resolution_lines(c.resolution):
-            ids.append(s.id)
-            cost, made = cost + (c.est_cost or 0), res
-    if not ids:
+        if c.provider == meta["provider"]:
+            here.append(s.id)
+            cost += c.est_cost or 0
+        else:
+            away.setdefault(meta["provider"], []).append(s.id)
+    if not made:
         return ""
-    setting = "" if want == conf.final_resolution else f'set "final_resolution": "{want}" in project.json, then '
-    return (f"tell the user that {len(ids)} shots are {made} drafts, enlarged. For {want} instead, {setting}run "
-            f"`dramaforge gen {project.root} -e {ep.number} --final --force --takes 1 --shots {','.join(ids)}` (about US${cost:.2f} more; "
-            "these are new clips, to be looked at again). To keep the drafts: ")
+    count = len(here) + sum(map(len, away.values()))
+    note = f"tell the user that {count} shots are {made} drafts, enlarged. "
+    if here:
+        setting = "" if want == conf.final_resolution else f'set "final_resolution": "{want}" in project.json, then '
+        left = None if conf.budget_usd is None else \
+            max(0.0, conf.budget_usd - Ledger(project.root).total_cost() - committed_cost(project))
+        note += (f"For {want} instead, {setting}run `dramaforge gen {project.root} -e {ep.number} --final --force --takes 1 "
+                 f"--shots {','.join(here)}` (about US${cost:.2f} more, at most US${cost * (1 + max(0, conf.auto_retry)):.2f} "
+                 "with automatic retries"
+                 + (f"; only US${left:.2f} of the limit is left, raise it first with `workflow --budget`"
+                    if left is not None and left < cost else "")
+                 + "; these are new clips, to be looked at again). ")
+    for tool, ids in away.items():
+        note += f"{', '.join(ids)}: remaking in {want} needs {tool} again (`dramaforge workflow {project.root} {tool}`). "
+    return note + "To keep the drafts: "
 
 
 def _browser_steps(project: Project, cards: list[dict], work: list[dict]) -> list[Step]:
@@ -227,7 +273,7 @@ def next_steps(project: Project, episode: int | None = None) -> list[Step]:
                      f"dramaforge gen {P} -e {n} --shots {','.join(ids)} --force")]
     # Upscales are free and can wait: those of another account hold up nothing but the cut of their own episode.
     def elsewhere(c: dict) -> bool:
-        return c["type"] == "upscale" and (current_tool(project) != "flow" or c.get("account", "") != project.config.account)
+        return c["type"] == "upscale" and (project.config.video_providers[0] != "flow" or c.get("account", "") != project.config.account)
 
     if episode:
         work = [c for c in work if c["type"] != "upscale" or c["episode"] == episode]

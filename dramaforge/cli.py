@@ -46,7 +46,7 @@ from .generate import committed_cost, existing_takes, generate_episode
 from .ledger import Ledger
 from .poc import poc_report
 from .next_step import next_steps
-from .media import MediaError
+from .media import MediaError, summary
 from .project import Project
 from .prompts import avoid_list
 from .providers import (IMAGE_PROVIDERS, TTS_PROVIDERS, VIDEO_PROVIDERS, image_provider,
@@ -340,6 +340,15 @@ def cmd_select(a):
     take = next((t for t in existing_takes(p, ep.number, shot) if t.stem == a.take), None)
     if take is None:
         raise SystemExit(f"no take {a.take} for {a.shot}")
+    if a.trim is not None and a.trim < 0:
+        raise SystemExit("error: --trim is a number of seconds from the start of the clip")
+    if a.trim:
+        try:
+            length = summary(take)["duration"]
+        except MediaError:  # `build` reports it
+            length = float("inf")
+        if a.trim >= length:
+            raise SystemExit(f"error: {a.shot} {a.take} is only {length:.1f}s long; nothing is left after --trim {a.trim:g}")
     shot.selected_take = upscaled(p, take.relative_to(p.root).as_posix())  # the same clip, only sharper
     if a.trim is not None:
         shot.trim_start = a.trim

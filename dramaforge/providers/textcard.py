@@ -31,7 +31,7 @@ WORD = re.compile(  # what a line break may not cut
     rf"|[!-~]+{_UNIT}?|[０-９]+(?:[－．：，][０-９]+)*{_UNIT}?|[{_HAN}]+|[^!-~]) ?[{BREAK_AFTER}」』）》〉】〕”]*")
 
 
-ITEM = re.compile(r"[（(]?[0-9０-９一二三四五六七八九十]+[.．、)）]|[-‧・•●]")  # the first of a list, not a headline
+ITEM = re.compile(r"[（(]?[0-9０-９一二三四五六七八九十]+[.．、)）]|[-‧・•●①-⑳]")  # the first of a list, not a headline
 
 
 def parse_note(notes: str) -> tuple[str, str, list[str]] | None:
@@ -52,6 +52,8 @@ def _wrap(text: str, most: float) -> list[str] | None:
     """Few and even lines, broken at punctuation or spaces where that costs no more than one extra line,
     never inside a number, a date or a Latin word. None if a single word is wider than a line."""
     words = WORD.findall(text)
+    if len(words) > 1 and ITEM.fullmatch(words[0].strip()):  # the number of a list item stays with its text
+        words[:2] = [words[0] + words[1]]
     best: list[tuple | None] = [(0.0, [])]  # per number of words used: (cost, the lines)
     for end in range(1, len(words) + 1):
         options = []
@@ -181,7 +183,8 @@ def layout(carrier: str, style: str, lines: list[str]) -> _Ass:
     title, head_rows = _fit(heads, 780, 330, 96) if pairs and heads else (0, [])
     small, foot_rows = _fit(feet, 780, 240, 60) if pairs and feet else (0, [])
     rest = int((len(head_rows) * title + len(foot_rows) * small) * 1.5) + 200 + 30 * bool(feet)  # all but the table
-    size = min([76, int((1500 - rest) / 1.9 / max(1, len(pairs))), *(int(340 / max(1, _wide(c))) for row in cells for c in row)])
+    wide = [max((_wide(row[i]) for row in cells), default=1) or 1 for i in (0, 1)]  # of each column
+    size = min(76, int((1500 - rest) / 1.9 / max(1, len(pairs))), int(680 / sum(wide)))
     if size < 36:  # doesn't fit in two columns: plain lines
         pairs = []
     if pairs:
@@ -211,10 +214,15 @@ def layout(carrier: str, style: str, lines: list[str]) -> _Ass:
     y += 20
     for i in range(len(pairs) + 1):
         a.box(160, y + i * row_h, 760, 4, ink)
-    for x in (160, 540, 916):
+    left = 380  # half of the table each, unless one column needs more
+    if wide[0] * size > 340:
+        left = int(wide[0] * size) + 40
+    elif wide[1] * size > 340:
+        left = 760 - int(wide[1] * size) - 40
+    for x in (160, 160 + left, 916):
         a.box(x, y, 4, row_h * len(pairs) + 4, ink)
     for i, cell in enumerate(cells):
-        for x, word in zip((352, 730), cell):
+        for x, word in zip((160 + left // 2, 160 + (left + 760) // 2), cell):
             a.text(x, y + int((i + 0.5) * row_h), word, size, ink, font=font)
     y += row_h * len(pairs) + 30
     for i, row in enumerate(foot_rows):
