@@ -161,8 +161,17 @@ class GeminiOmniVideo:
         found = re.search(r"files/([^/:?]+)", video.uri or "")
         if not found:
             raise ProviderError(f"no video file in response (interaction {interaction.id})")
+        lost = 0
         for _ in range(MAX_POLLS):
-            f = client.files.get(name=f"files/{found[1]}")
+            try:
+                f = client.files.get(name=f"files/{found[1]}")
+            except Exception:  # the clip is paid for: one dropped connection must not lose it
+                lost += 1
+                if lost >= DOWNLOAD_TRIES:
+                    raise
+                time.sleep(POLL_SECONDS)
+                continue
+            lost = 0
             state = str(getattr(f, "state", ""))
             if state.endswith("FAILED"):
                 raise ProviderError(f"generation failed (interaction {interaction.id})")

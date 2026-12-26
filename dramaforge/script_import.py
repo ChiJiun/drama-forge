@@ -52,9 +52,11 @@ PROSE = {
     "分鏡表（必填。鏡位、音效可留空）",
     "動作要緊接上一鏡時，在動作最前面寫「接 S01：」。",
     "同一鏡兩個人都講話時，依先後寫，中間用「／」隔開，字數合併計算。",
+    "「一句話故事」和每集的三欄說明只給拆鏡與審片的人看，不會送給影片模型；一定要看到的畫面請寫進分鏡表。",
+    "Flow 點數上限只用來估算夠不夠，程式看不到你的 Flow 餘額。",
     "鏡位可以寫：大特寫、特寫、近景、中景、中遠景、全景、大遠景、過肩、主觀、物件特寫。",
     "畫面文字（觀眾必須讀懂的字才寫，一字不差）",
-    "有文字的鏡頭請獨立一鏡，只拍那個東西，不放人物和台詞，至少 3 秒。",
+    "有文字的鏡頭請獨立一鏡，只拍那個東西，不放人物和台詞，至少 3 秒。這種鏡頭沒有聲音，音效寫在前後的鏡頭。",
     "每張建議 20 字以內；表格類只寫觀眾要看懂的那幾格。",
 }
 ALSO = r"合計\s*[：:].*|分鏡表|畫面文字|\| *(?:影片生成方式|[A-C]\.) .*"  # the total, bare titles, the table of section 2
@@ -241,7 +243,8 @@ def parse_script(text: str) -> tuple[ProjectConfig, Bible, list[Episode], list[s
             bad.append(f"事先授權：{label}要寫整部作品的合計，現在是「{rules[label]}」")
     credits = _number(rules.get("Flow點數上限", ""), bad, "事先授權的 Flow 點數上限")
     config.flow_credits_available = int(credits) if credits is not None else None
-    retries = _number(rules.get("每鏡最多重生幾次", ""), bad, "事先授權的重生次數")
+    again = rules.get("每鏡最多重生幾次", "")
+    retries = 0 if again and _none(again) else _number(again, bad, "事先授權的重生次數")  # 無 is none, not the default
     config.auto_retry = int(retries) if retries is not None else 2
     if letter in "BC" and config.budget_usd is None:
         bad.append("事先授權：選 B 或 C 時一定要填「花費上限」")
@@ -277,7 +280,8 @@ def parse_script(text: str) -> tuple[ProjectConfig, Bible, list[Episode], list[s
     people = entries("3", PERSON, ["年齡、性別", "臉與髮型", "服裝", "一個辨識特徵"], [], "角色", "c")
     places = entries("4", PLACE, ["地點與時間", "一定要有的東西"], ["光線與天氣"], "場景", "l")
     for p in people.values():
-        need(p["fields"], "個性與說話方式", f"角色「{p['name']}」")
+        manner = need(p["fields"], "個性與說話方式", f"角色「{p['name']}」")
+        p["description"] += f"，個性與說話方式：{manner}" if manner else ""  # goes with every shot, also the silent ones
     look = "，".join(w for w in (work.get("畫面風格", ""), work.get("類型與語氣", "")) if w)
     avoid = work.get("絕對不要出現的東西", "")
     bible = Bible.from_dict({
@@ -338,6 +342,8 @@ def parse_script(text: str) -> tuple[ProjectConfig, Bible, list[Episode], list[s
         if any(s.kind == "still" for s in ep.shots):
             notes.append(f"{where}：文字鏡頭 {'、'.join(s.id for s in ep.shots if s.kind == 'still')} "
                          "不送影片模型，要用排版圖製作")
+            if mute := [f"{s.id}「{s.sfx}」" for s in ep.shots if s.kind == "still" and s.sfx]:
+                notes.append(f"{where}：文字鏡頭沒有聲音，{'、'.join(mute)}要改放前後的鏡頭，或剪輯時另外加")
         if any(ln.mode == "vo" for s in ep.shots for ln in s.lines):
             notes.append(f"{where}：有配音台詞，要先在 bible.json 與 project.json 設定配音服務，"
                          "並照第 3 節的「聲音」替每個角色挑聲線")
@@ -372,9 +378,9 @@ def _split_story(body: str) -> tuple[list[str], list[str]]:
 
 def _follows(action: str, before: list[str], bad: list[str], where: str) -> tuple[str, str | None]:
     """(action, shot it goes on from) for an action that starts with 接 S03： or 接上一鏡："""
-    last = r"[上前]一?個?鏡頭?"
-    other = "|".join([last] + [rf"(?<![A-Za-z0-9]){re.escape(b)}(?![A-Za-z0-9])" for b in before if not b.isdigit()])
-    m = re.match(rf"[*「『（(]*\s*[緊承延]?[接續][續著]?\s*({last}|(?:鏡頭?\s*)?[A-Za-z0-9]+)", action)
+    last = r"[上前]一?個?鏡(?!子)頭?"
+    other = "|".join([r"[上前](?:一個?|個)鏡(?!子)頭?"] + [rf"(?<![A-Za-z0-9]){re.escape(b)}(?![A-Za-z0-9])" for b in before if not b.isdigit()])
+    m = re.match(rf"[*「『（(]*\s*(?:[緊承延]?[接續][續著]?|承)\s*({last}|(?:鏡頭?\s*)?[A-Za-z0-9]+)", action)
     found, rest = None, action
     if m:
         said, rest = re.sub(r"^鏡頭?\s*", "", m[1]), action[m.end():]
@@ -414,12 +420,12 @@ def _shot(row: dict[str, str], where: str, people: dict, places: dict, texts: di
         bad.append(f"{where}：一鏡最多 {MAX_CHARS} 個角色")
     for n in cast:
         if n.strip() not in people:
-            bad.append(f"{where}：人物「{n.strip()}」沒有在第 3 節寫")
+            bad.append(f"{where}：人物「{n.strip()}」沒有在第 3 節寫（第 3 節的名字是「{'」「'.join(people)}」，要一字不差）")
     action, follows = _follows(row.get("畫面動作", ""), before, bad, where)
     if not action:
         bad.append(f"{where}：畫面動作沒有填")
 
-    lines, start = [], 0.3
+    lines, start = [], 0.3  # a little room before the first word, unless the lines need all of the shot
     spoken = row.get("台詞", "")
     names = "|".join(map(re.escape, sorted([*people, "旁白"], key=len, reverse=True)))
     says = rf"(?:{names})\s*(?:[〔（(][^〕）)]*[〕）)])?\s*{COLON}"  # someone starts to speak
@@ -447,7 +453,7 @@ def _shot(row: dict[str, str], where: str, people: dict, places: dict, texts: di
             bad.append(f"{where}：台詞裡的「{odd[0]}」會被唸出來。動作寫在「畫面動作」，語氣寫在角色名後面的〔〕")
             continue
         lines.append({"speaker": "narrator" if narrator else people[m[1]]["id"], "text": m[3],
-                      "start": round(start, 2), "mode": "vo" if narrator or dubbed else "native",
+                      "start": round(max(0, min(start, seconds - len(m[3]) / READ_RATE)), 2), "mode": "vo" if narrator or dubbed else "native",
                       "style": m[2] or ""})
         start += len(m[3]) / READ_RATE
     if (chars := sum(len(ln["text"]) for ln in lines)) > seconds * READ_RATE:
