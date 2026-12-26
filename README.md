@@ -5,7 +5,7 @@
 模仿 [Flova](https://flova.ai/docs/en/How_Flova_Works) 的 agent 式 AI 短劇製作流程，
 為「金魚AI短劇大獎賽」的直式短劇（9:16、1080×1920、24 fps、燒錄繁中字幕、每集 81–99 秒）設計。
 
-**劇本 → 分鏡 JSON → 角色／場景參考庫 → 逐鏡頭生成（自動挑供應商、失敗換下一家）→ 審片選版 → TTS 配音與字幕 → ffmpeg 組片 → 規格檢查 → 過程檔封存**
+**劇本 → 分鏡 JSON → 角色／場景參考庫 → 逐鏡頭生成（檢查能不能做並估價，失敗就停下）→ 審片選版 → TTS 配音與字幕 → ffmpeg 組片 → 規格檢查 → 過程檔封存**
 
 - 純 Python 標準函式庫 + ffmpeg，沒有金鑰也能用離線 mock 跑完整集。
 - 供應商是可替換的 adapter：Gemini Omni Flash 1.2（Gemini API）、Seedance 2.0／2.5／2.6（fal.ai）、
