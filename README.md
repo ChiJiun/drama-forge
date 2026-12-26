@@ -160,7 +160,7 @@ Omni Flash 1.2：360p 每秒 1 點、720p 每秒 3 點，超過 10 秒的部分�
 ## 改用付費 API（選用）
 
 1. `cp .env.example .env`，填你要用的金鑰，`set -a; . ./.env; set +a`。
-2. `pip install google-genai`（用 Gemini 才需要）。
+2. `pip install "google-genai==2.31.*"`（用 Gemini 才需要）。
 3. 改 `project.json`：
 
 ```jsonc

@@ -316,7 +316,7 @@ def cmd_takes(a):
             side = t.with_suffix(".json")
             meta = json.loads(side.read_text(encoding="utf-8")) if side.exists() else {}
             notes = (meta.get("review") or []) + [f"warn: {w}" for w in meta.get("warnings") or []]
-            print(f"   {t.name}  {meta.get('provider', '?'):12} {'; '.join(notes) or 'ok'}")
+            print(f"   {t.name}  {meta.get('provider', '?'):12} {'; '.join(notes) or ('ok' if meta else 'not reviewed yet')}")
 
 
 def cmd_select(a):

@@ -59,7 +59,7 @@ Gemini App 的限制（[說明頁](https://support.google.com/gemini/answer/1612
 ## 路線 A 需要什麼
 
 - 一把 Gemini API 金鑰（Google AI Studio 建立，需開啟付費），放在環境變數 `GEMINI_API_KEY`。
-- `pip install google-genai`
+- `pip install "google-genai==2.31.*"`
 - 先跑 `dramaforge providers PROJECT` 確認 `gemini-omni ready`，再用一兩個鏡頭試（`gen --shots S01`），
   確認 9:16、參考圖、下載都正常再整集跑。adapter 依官方文件寫成，尚未用真金鑰驗證過。
 

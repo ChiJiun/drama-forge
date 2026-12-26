@@ -199,6 +199,30 @@ class ScriptImportTest(unittest.TestCase):
             _, _, (ep,), _ = parse_script(EXAMPLE.replace("阿哲雙手接過紅包鞠躬", action))
             self.assertEqual((ep.shots[3].action, ep.shots[3].continue_from), (action, None))
 
+    def test_what_the_template_leaves_open(self):
+        cast = "| S04 | 4 | 便利商店 | 阿哲 | 阿哲雙手接過紅包鞠躬 | 阿哲〔感動〕：謝謝店長！ | 無 | "
+        self.assertIn(cast + "近景", EXAMPLE)
+        for camera, size, said in (("CU 慢推", "CU", False), ("半身，慢推", "MS", True), ("中景", "MS", False), ("", "MS", False)):
+            _, _, (ep,), notes = parse_script(EXAMPLE.replace(cast + "近景", cast + camera))
+            self.assertEqual((ep.shots[3].size, any("看不出鏡位" in n for n in notes)), (size, said), camera)
+        voice = next(x for x in EXAMPLE.splitlines() if x.startswith("- 聲音（選填）："))
+        light = next(x for x in EXAMPLE.splitlines() if x.startswith("- 光線與天氣（選填）："))
+        look = next(x for x in EXAMPLE.splitlines() if x.startswith("- 畫面風格（選填）："))
+        text = EXAMPLE
+        for line in (voice, light, look):
+            text = text.replace(line, line.split("：")[0] + "：無")
+        _, bible, _, _ = parse_script(text)
+        self.assertEqual(bible.characters[0].voice["style"], "老實，反應慢半拍")
+        self.assertNotIn("無", bible.locations[0].description + bible.style)
+        row = "| T1 | 【紙張／手機／告示】 | 【】 | 【印刷／手寫／手機訊息】 |"  # the template's own, not used
+        parse_script(EXAMPLE.replace("| T2 | 紙張 |", row.replace("T1", "T9") + "\n| T2 | 紙張 |"))
+        for old, new, said in (
+                ("| 店長得意地比讚 |", "| 接 S07：店長得意地比讚 |", "S07 是文字鏡頭"),
+                ("- Flow 點數上限（選 A 必填）：300", "- Flow 點數上限（選 A 必填）：1000/月", "整部作品的合計")):
+            self.assertIn(said, self.problems(old, new))
+        with self.assertRaisesRegex(ScriptError, "第 2 集：初八」寫在第 6 節"):
+            parse_script(EXAMPLE + "\n## 6. 交稿前檢查\n\n### 第 2 集：初八\n")
+
     def test_a_voice_from_outside_the_frame(self):
         old = "| S04 | 4 | 便利商店 | 阿哲 |"
         _, bible, (ep,), _ = parse_script(EXAMPLE.replace(old, "| S04 | 4 | 便利商店 | 店長 |"))

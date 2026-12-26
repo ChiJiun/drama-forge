@@ -164,7 +164,7 @@ def _tables(lines: list[str], bad: list[str], where: str) -> dict[str, list[dict
             continue
         if head[0] not in tables or re.fullmatch(r"[-: ]*", "".join(cells)):
             continue
-        if not any(cells[1:]):  # an unused row
+        if all(not c or c[:1] + c[-1:] == "【】" and (c[1:-1].strip() in BLANKS | {""}) for c in cells[1:]):  # an unused row
             continue
         at = f"{where} {cells[0] or '（沒有編號的一列）'}"
         if len(cells) != len(head):
@@ -222,6 +222,9 @@ def parse_script(text: str) -> tuple[ProjectConfig, Bible, list[Episode], list[s
             sections[m[0]] = sections.get(m[0], "") + "\n\n" + body
         elif not all(map(_skip, body.splitlines())):
             bad.append(f"看不懂標題「{heading[:30]}」，它下面的內容不會用到。要像範本一樣寫成「## 5. 分集劇本」，不需要就刪掉")
+    for n in "06":
+        for heading, _ in _parts(sections.get(n, ""), "###"):
+            bad.append(f"「{heading[:30]}」寫在第 {n} 節，那一節不會讀。集數要移到第 5 節，角色移到第 3 節，場景移到第 4 節")
     for n in "345":
         for line in re.split(r"^### ", sections.get(n, ""), maxsplit=1, flags=re.M)[0].splitlines():
             if not _skip(line):
@@ -231,6 +234,9 @@ def parse_script(text: str) -> tuple[ProjectConfig, Bible, list[Episode], list[s
         if not fields.get(label):
             bad.append(f"{where}：「{label}」沒有填")
         return fields.get(label, "")
+
+    def optional(fields: dict[str, str], label: str) -> str:
+        return "" if _none(fields.get(label, "")) else fields[label]
 
     work, rules = _fields(sections.get("1", ""), WORK, bad, "作品設定"), _fields(sections.get("2", ""), RULES, bad, "事先授權")
     title = need(work, "劇名", "作品設定")
@@ -247,7 +253,7 @@ def parse_script(text: str) -> tuple[ProjectConfig, Bible, list[Episode], list[s
         bad.append(f"事先授權：花費上限要寫美元，現在是「{money}」")
     config.budget_usd = _number(money, bad, "事先授權的花費上限")
     for label in ("花費上限", "Flow點數上限"):
-        if re.search(r"每(?:一)?[集鏡天月]", rules.get(label, "")):
+        if re.search(r"(?:每|單|一|/|／)\s*[一個]?\s*(?:集|鏡|天|週|月|人)", rules.get(label, "")):
             bad.append(f"事先授權：{label}要寫整部作品的合計，現在是「{rules[label]}」")
     credits = _number(rules.get("Flow點數上限", ""), bad, "事先授權的 Flow 點數上限")
     config.flow_credits_available = int(credits) if credits is not None else None
@@ -268,7 +274,7 @@ def parse_script(text: str) -> tuple[ProjectConfig, Bible, list[Episode], list[s
     if not _none(rules.get("音樂", "")):
         notes.append("音樂要手動放進專案，並在分鏡檔填 bgm")
 
-    def entries(section: str, known: list[str], labels: list[str], optional: list[str], kind: str,
+    def entries(section: str, known: list[str], labels: list[str], extra: list[str], kind: str,
                 prefix: str) -> dict[str, dict]:
         out: dict[str, dict] = {}
         for name, body in _parts(sections.get(section, ""), "###"):
@@ -278,7 +284,7 @@ def parse_script(text: str) -> tuple[ProjectConfig, Bible, list[Episode], list[s
                 if any(f.values()):
                     bad.append(f"{kind}：有一個填了內容，但「###」後面沒有寫名稱")
                 continue
-            words = [need(f, label, f"{kind}「{name}」") for label in labels] + [f.get(o, "") for o in optional]
+            words = [need(f, label, f"{kind}「{name}」") for label in labels] + [optional(f, x) for x in extra]
             if name in out:
                 bad.append(f"{kind}「{name}」重複")
             out[name] = {"id": f"{prefix}{len(out) + 1:02d}", "name": name,
@@ -292,7 +298,7 @@ def parse_script(text: str) -> tuple[ProjectConfig, Bible, list[Episode], list[s
     for p in people.values():
         manner = need(p["fields"], "個性與說話方式", f"角色「{p['name']}」")
         p["description"] += f"，個性與說話方式：{manner}" if manner else ""  # goes with every shot, also the silent ones
-    look = "，".join(w for w in (work.get("畫面風格", ""), work.get("類型與語氣", "")) if w)
+    look = "，".join(w for w in (optional(work, "畫面風格"), work.get("類型與語氣", "")) if w)
     avoid = work.get("絕對不要出現的東西", "")
     bible = Bible.from_dict({
         "style": STYLE + (f", {look}" if look else ""),
@@ -300,7 +306,7 @@ def parse_script(text: str) -> tuple[ProjectConfig, Bible, list[Episode], list[s
         "characters": [{"id": p["id"], "name": p["name"], "description": p["description"],
                         "ref_images": [f"refs/{p['id']}_sheet.png"],
                         "voice": {"provider": "mock", "voice": p["id"],
-                                  "style": p["fields"].get("聲音") or p["fields"].get("個性與說話方式", "")}}
+                                  "style": optional(p["fields"], "聲音") or p["fields"].get("個性與說話方式", "")}}
                        for p in people.values()],
         "locations": [{"id": p["id"], "name": p["name"], "description": p["description"],
                        "ref_images": [f"refs/{p['id']}_plate.png"]} for p in places.values()],
@@ -363,7 +369,12 @@ def parse_script(text: str) -> tuple[ProjectConfig, Bible, list[Episode], list[s
         if any(ln.mode == "vo" for s in ep.shots for ln in s.lines):
             notes.append(f"{where}：有配音台詞，要先在 bible.json 與 project.json 設定配音服務，"
                          "並照第 3 節的「聲音」替每個角色挑聲線")
+        cards = {s.id for s in ep.shots if s.kind == "still"}
         for s in ep.shots:
+            if s.continue_from in cards and s.id not in cards:
+                bad.append(f"{where} {s.id}：{s.continue_from} 是文字鏡頭，畫面接不起來。請改接更前面的人物鏡頭，或直接寫這一鏡的動作")
+            if s.camera and not any(k in s.camera for k, _ in SIZES) and s.kind != "still" and s.size == "MS":
+                notes.append(f"{where} {s.id}：看不出鏡位「{s.camera}」是哪一種景別，先當成中景；範本第 5 節有可以用的寫法")
             if off := [p["name"] for p in people.values() if p["id"] not in s.characters
                        and any(ln.speaker == p["id"] for ln in s.lines)]:
                 notes.append(f"{where} {s.id}：說話的「{'、'.join(off)}」不在這一鏡的人物欄，會當成畫面外的聲音")
@@ -491,7 +502,8 @@ def _shot(row: dict[str, str], where: str, people: dict, places: dict, texts: di
         if follows:
             bad.append(f"{where}：文字鏡頭是另外排版的，不能接上一鏡，請拿掉「接 {follows}」")
     camera = row.get("鏡位", "")
-    size = "INSERT" if note else next((v for k, v in SIZES if k in camera), "MS")
+    size = "INSERT" if note else next((v for k, v in SIZES if k in camera), None) or \
+        next((v for _, v in SIZES if re.search(rf"(?<![A-Za-z]){v}(?![A-Za-z])", camera)), "MS")
     return {"id": sid, "duration": float(seconds), "size": size, "location": place["id"] if place else "",
             "characters": [people[n.strip()]["id"] for n in cast if n.strip() in people],
             "action": action, "camera": camera, "sfx": "" if _none(row.get("音效", "")) else row["音效"],

@@ -187,18 +187,19 @@ def fit_durations(project: Project, ep: Episode, *, tail: float = 0.35, step: fl
     """Lengthen shots whose voice/caption runs past the cut.
 
     Synthesizes (or reuses cached) TTS, then for each shot computes the time the last
-    line actually ends + `tail` and rounds the shot duration up to `step`. Returns
+    line actually ends (+ `tail` after a recorded voice) and rounds the shot duration up to `step`. Returns
     [(shot, old, new)] for shots that changed. Never shortens a shot.
     """
     cues = synthesize_episode(project, ep, log=lambda *_: None)
     offs = shot_offsets(ep)
     changed = []
     for s in ep.shots:
-        ends = [c.voice_end - offs[s.id] for c in cues if c.shot == s.id]
+        # a recorded voice needs its tail; a line the video model speaks itself is timed inside the shot
+        ends = [c.voice_end - offs[s.id] + (tail if c.wav else 0) for c in cues if c.shot == s.id]
         if not ends:
             continue
-        need = max(ends) + tail
-        if need > s.duration + 1e-6:
+        need = max(ends)
+        if need > s.duration + 0.02:
             new = round(-(-need // step) * step, 2)
             changed.append((s.id, s.duration, new))
             s.duration = new  # cue times were computed from the original offsets above
