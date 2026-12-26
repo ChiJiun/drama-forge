@@ -4,6 +4,7 @@
 Antigravity 直接讀這個檔，Claude Code 透過 `CLAUDE.md` 匯入；規則只改這裡，不要各寫一份。
 
 - 要**製作短劇**：從「你的角色」往下看。
+- 要**寫劇本或審稿**：用 `.claude/skills/short-drama-write`、`.claude/skills/short-drama-review` 的 `SKILL.md`。
 - 要**改這個 repo 的程式**：看最後的「開發這個 repo」。
 
 ## 你的角色
@@ -21,7 +22,8 @@ Antigravity 直接讀這個檔，Claude Code 透過 `CLAUDE.md` 匯入；規則�
 ## 工作迴圈（一集）
 
 1. **讀設定**：`project.json`、`bible.json`、`skills/*.md`。
-2. **寫分鏡**：依劇本寫 `episodes/epXX.shots.json`。照 `skills/shot-prompts.md` 寫 `action` 與 `camera`；
+2. **寫分鏡**：新專案先把劇本填成 `templates/script-template.md`，再跑 `dramaforge import PROJECT 分鏡.md`；
+   既有專案直接寫 `episodes/epXX.shots.json`。照 `skills/shot-prompts.md` 寫 `action` 與 `camera`；
    台詞放 `lines`，預設 `mode: "vo"`。總長 81–99 秒（目標 90）。
 3. **檢查**：`dramaforge validate PROJECT -e N`，`-` 開頭的錯誤要改到全過，`~` 開頭的提醒逐條判斷。
    再跑 `dramaforge fit PROJECT -e N --apply`，讓每句配音都講得完。

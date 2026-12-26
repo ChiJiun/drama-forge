@@ -20,6 +20,7 @@
 dramaforge/
   cli.py          所有指令入口（python -m dramaforge <cmd>）
   schema.py       project / bible / episode / shot 的資料結構與驗證
+  script_import.py 填好的劇本範本 → project / bible / 分鏡（import 指令）
   project.py      專案資料夾讀寫
   prompts.py      從 bible + 分鏡組出每鏡 prompt
   router.py       檢查目前流程能不能做這一鏡、估價；不自動換供應商
@@ -34,9 +35,11 @@ dramaforge/
   lint.py         validate 的提醒（缺參考圖、每角色超過 3 張參考圖、台詞比鏡頭長、特寫用配音）；禁用品牌字由 schema.py 檢查
   ledger.py       log/ledger.jsonl、prompt_log.csv（比賽可能要求的過程檔）
   poc.py          PoC 報告：角色對照表、鏡頭接續 SSIM、對白音量、節奏、速度與點數、規格
-docs/  01 平台調查 · 02 架構 · 03 Flow 怎麼用 agent 接 · 04 PoC · 05 開發說明（本檔）· 06 比賽規則 · 07 換成 Seedance
-examples/  demo（24 鏡 88.5 秒範例）· poc（6 鏡 21.5 秒）· reels15（〈跟昨天一樣〉15 秒 3 鏡）· reels15b（〈年終〉15 秒 3 鏡，生成中）
+docs/  01 平台調查 · 02 架構 · 03 Flow 怎麼用 agent 接 · 04 PoC · 05 開發說明（本檔）· 06 比賽規則 · 07 換成 Seedance · 08 依評分標準的製作策略
+examples/  demo（24 鏡 88.5 秒範例）· poc（6 鏡 21.5 秒）
 skills/    prompt 寫法、定裝圖、審片清單
+.claude/skills/ 編劇與審查 skill（改編自 drama-skills，MIT）
+templates/ 劇本範本 script-template.md、填好的範例 script-example.md、給編劇的 script-writer.md 與 writer-claude-prompt.md
 tests/     python -m unittest discover -s tests -v（Windows 11 + ffmpeg 9.1 全過）
 AGENTS.md  給 agent 的工作守則
 ```
@@ -44,6 +47,7 @@ AGENTS.md  給 agent 的工作守則
 ## 3. 常用指令
 
 ```bash
+python -m dramaforge import myshow 劇本.md       # 用填好的劇本範本建立新專案
 python -m dramaforge validate myshow
 python -m dramaforge next myshow                # 自動判斷下一步
 python -m dramaforge workflow myshow seedance   # 切換影片流程（flow／seedance）
@@ -72,7 +76,9 @@ python -m dramaforge archive myshow             # 過程檔 zip
 
 - Windows 11：全套測試通過；含空白與中文的路徑下，`demo` 用 mock 從 refs 跑到 archive 正常。
 - Seedance：獨立流程，用 `workflow` 指令和 Flow 交替；有額度就用、沒有就停。用假的 HTTP 回應測過，**還沒用真的 FAL_KEY 驗證**。
-- `reels15`、`reels15b` 的影片檔不在 git 裡，新 clone 要先把原機器的 `takes/` 複製過來才能 `build`。
+- 劇本匯入：`import` 會檢查欄位、台詞長度與秒數，有問題就列出來、不寫檔。有畫面文字的鏡頭標成 `still`，目前沒有流程會生成它，`gen` 會停在那一鏡。
+- Gemini Omni：請求欄位已照官方文件與 google-genai 2.31.0 的型別修正，用假的 client 測過，**還沒用真金鑰驗證**。它不像 Seedance 有 `.fal-job`，送出後斷線要到 Google 後台確認有沒有扣款。
+- 影片檔不在 git 裡，換機器時要把專案的 `takes/` 一起複製過去才能 `build`。
 
 ## 5. 最大的痛點：檔案搬運
 
@@ -91,7 +97,7 @@ Flow 沒有 API，也沒有「存到雲端硬碟」。雲端瀏覽器下載的�
 ## 6. 接下來的開發（建議順序）
 
 ### P0：讓本機一條龍跑起來（1 天內）
-1. 本機跑 `examples/reels15` 從 ingest 到 build，確認 Windows 路徑、字型、ffmpeg 都 OK。
+1. 本機用一個短專案從 ingest 跑到 build，確認 Windows 路徑、字型、ffmpeg 都 OK。
 2. 寫 `flow watch`：監看下載資料夾，新檔依 Flow 檔名或時間自動對到鏡頭（取代手動 ingest）。
 3. 把 Flow 操作寫成固定 skill（`skills/flow-browser.md`）：開專案、用 Flow 代理一次送多鏡、等完成、下載 720p，減少分頁卡住。
 
@@ -101,6 +107,8 @@ Flow 沒有 API，也沒有「存到雲端硬碟」。雲端瀏覽器下載的�
 6. 加 ASR 檢查（例如 Whisper 本機跑）：自動比對生成的對白和劇本，抓錯字、被切掉的尾音。
 
 ### P2：品質自動化
+- 文字鏡頭：用 Noto Sans TC 把 `notes` 裡的 `TEXT` 內容排成圖並做成鏡頭（`still`），取代影片模型寫字。
+- 影格與影音審片目前照 `skills/video-review.md` 手動做。
 7. vision 審片：抽影格交給多模態模型比對定裝圖（臉、服裝、手、亂碼文字、浮水印），不合格自動重生。
 8. 字幕樣式與安全區（避開 App 介面遮擋的上下區域）。
 9. 匯出剪映／DaVinci：輸出 FCPXML 或 EDL，方便人工精修。
