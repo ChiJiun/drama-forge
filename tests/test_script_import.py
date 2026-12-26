@@ -159,6 +159,7 @@ class ScriptImportTest(unittest.TestCase):
         self.assertIn('阿哲 (voice: 年輕男生，偏低，講話慢; tone: 小聲) says in Taiwanese Mandarin: "等一下，初八是誰？"',
                       shots["S12"])
         self.assertIn("店長 (voice: 熱情，很會凹人; tone: 得意) says", shots["S08"])
+        self.assertIn("Avoid: watermark, logo, readable brand names, on-screen text", shots["S12"])  # not "avoid no logo"
 
     def test_choices_the_program_cannot_carry_out_are_passed_on(self):
         text = EXAMPLE

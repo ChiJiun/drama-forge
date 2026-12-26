@@ -47,6 +47,7 @@ from .poc import poc_report
 from .next_step import next_steps
 from .media import MediaError
 from .project import Project
+from .prompts import avoid_list
 from .providers import (IMAGE_PROVIDERS, TTS_PROVIDERS, VIDEO_PROVIDERS, image_provider,
                         tts_provider, video_provider, workflow_family)
 from .providers.base import ImageRequest, NotReady, ProviderError
@@ -277,13 +278,13 @@ def cmd_refs(a):
         prompt = (f"Character turnaround reference sheet of the same person: front close-up, three-quarter "
                   f"view, side profile and full body, arranged side by side on a plain light-grey background, "
                   f"even soft light, no text labels. {c.description.rstrip('.')}. "
-                  f"Style: {p.bible.style.replace('vertical 9:16 ', '')}. Avoid: {p.bible.negative}")
+                  f"Style: {p.bible.style.replace('vertical 9:16 ', '')}. Avoid: {avoid_list(p.bible.negative)}")
         make(prompt, out, aspect="16:9")
     for loc in (x for x in p.bible.locations if x.id in only):
         out = p.p("refs", f"{loc.id}_plate.png")
         if out.exists() and not a.force:
             continue
-        prompt = f"Empty location plate, vertical 9:16, no people, signs and posters left blank. {loc.description.rstrip('.')}. Style: {p.bible.style}. Avoid: {p.bible.negative}"
+        prompt = f"Empty location plate, vertical 9:16, no people, signs and posters left blank. {loc.description.rstrip('.')}. Style: {p.bible.style}. Avoid: {avoid_list(p.bible.negative)}"
         make(prompt, out)
     if waiting:
         print(f"{waiting} image cards waiting in handoff/ (`dramaforge run` tells how to go on)")
