@@ -330,6 +330,11 @@ class WorkflowTest(unittest.TestCase):
             out = self.cli("run")
         pay.assert_not_called()
         self.assertTrue(self.p.resolve(card["target"]).exists())
+        run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=red:s=180x320:d=1", "-frames:v", "1",
+             str(self.p.p("handoff", "inbox", "img_store_plate.png"))])
+        f = self.root / "bible.json"
+        f.write_text(f.read_text(encoding="utf-8").replace('"store"', '"shop"'), encoding="utf-8")
+        self.assertNotIn("store", next_steps(Project.load(self.root))[0].command)  # nobody needs that picture any more
         self.assertIn("[browser] generate 2 cards", out)  # the others stay with the tool their cards are for
 
     def test_a_sound_file_among_the_downloads_is_skipped(self):
@@ -379,6 +384,11 @@ class WorkflowTest(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, "error: "):
                 self.cli("select", "-e", "1", "P01", "t01", "--trim", bad)
         self.assertEqual(self.ep.shots[0].trim_start, 3)
+        run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=s=360x640:r=24:d=2", "-pix_fmt", "yuv420p",
+             str(self.p.resolve("takes/ep01/P01/t02.mp4"))])
+        with self.assertRaisesRegex(SystemExit, "add --trim 0"):  # the old trim is longer than the new clip
+            self.cli("select", "-e", "1", "P01", "t02")
+        self.cli("select", "-e", "1", "P01", "t02", "--trim", "0")
 
     def test_a_finished_episode_in_a_paid_draft_resolution_is_said(self):
         self.keep("P01")
@@ -410,11 +420,64 @@ class WorkflowTest(unittest.TestCase):
             self.ep.shots[0].selected_take = None
             self.p.save_episode(self.ep)
             Ledger(self.root).record(kind="video", episode=1, shot="P01", tool="seedance-fal", model="m", prompt="", refs=[],
-                                     output=side.with_suffix(".mp4"))
+                                     output=side.with_suffix(".mp4"), request={"resolution": "720p"})
             step = next_steps(self.p)[0]
             self.assertEqual(step.kind, "human")
             self.assertIn("(720p, about US$", step.what)
             self.assertIn("--final --shots P01", step.command)
+            # and once more: the step for a shot that keeps failing must not either
+            for i in range(3):
+                self.p.p("log", "reviews").mkdir(parents=True, exist_ok=True)
+                self.p.p("log", "reviews", f"ep01_P01_t0{i}.json").write_text('{"verdict": "fail"}', encoding="utf-8")
+            step = next_steps(self.p)[0]
+            self.assertIn("failed the look", step.what)
+            self.assertIn("(720p, about US$", step.what)
+            self.assertIn("--final --shots P01", step.command)
+
+    def test_every_gen_command_keeps_the_final_resolution(self):
+        """Whatever the reason for making a shot again: 720p stays 720p, drafts stay drafts."""
+        ids = ["P01", "P02", "P03", "P04"]
+        self.keep(*ids)
+        self.pictures()
+        for s in self.ep.shots:
+            s.lines, s.continue_from = [], None
+        self.ep.shots[1].continue_from, self.ep.shots[2].continue_from = "P01", "P02"
+        self.p.save_episode(self.ep)
+        self.settings(video_providers=["seedance-fal"], final_resolution="720p", budget_usd=50, visual_review=False)
+        ledger = Ledger(self.root)
+
+        def made(shot, resolution):
+            ledger.record(kind="video", episode=1, shot=shot, tool="seedance-fal", model="m", prompt="", refs=[],
+                          output=None, request={"resolution": resolution})
+        made("P01", "480p")
+        made("P01", "720p")
+        with mock.patch.dict(os.environ, {"FAL_KEY": "x"}):
+            step = next_steps(self.p)[0]
+            self.assertEqual((step.kind, "--shots P04" in step.command, "--final" in step.command), ("run", True, False), step)
+            self.ep.shots[3].selected_take = "takes/ep01/P04/t01.mp4"
+            take = self.p.resolve(self.ep.shots[3].selected_take)
+            take.parent.mkdir(parents=True, exist_ok=True)
+            take.write_bytes(b"x")
+            self.p.save_episode(self.ep)
+            step = next_steps(self.p)[0]  # P02 and P03 go on from P01, so that one is first
+            self.assertEqual(step.kind, "human")
+            self.assertTrue(step.command.endswith("--final --shots P01"), step.command)
+            for shot in self.ep.shots:  # another computer without takes/
+                shot.selected_take = f"takes/ep01/{shot.id}/t09.mp4"
+            self.p.save_episode(self.ep)
+            step = next_steps(self.p)[0]
+            self.assertTrue(step.command.endswith("--shots P04 --force"), step.command)
+            self.ep.shots[3].selected_take = "takes/ep01/P04/t01.mp4"
+            self.p.save_episode(self.ep)
+            step = next_steps(self.p)[0]
+            self.assertIn("(720p, about US$", step.what)
+            self.assertTrue(step.command.endswith("--final --shots P01 --force"), step.command)
+            job = self.p.p("takes", "ep01", "P01", ".t03.fal-job")  # a 720p job on its way
+            job.parent.mkdir(parents=True, exist_ok=True)
+            job.write_text(json.dumps({"provider": "seedance-fal", "status_url": "u", "request": {"resolution": "720p"}}),
+                           encoding="utf-8")
+            step = next_steps(self.p)[0]
+            self.assertIn("P01 --final", step.command)
 
     def test_a_cut_that_is_being_played_gives_a_plain_message(self):
         self.keep("P01")
@@ -450,6 +513,7 @@ class WorkflowTest(unittest.TestCase):
                  layout("紙張", "印刷", ["1. 不要回頭", "2. 不要應門", "3. 不要說話"]).rows if "\\fs" in r}
         self.assertEqual(len(sizes), 1)
         words("紙張", "印刷表格", ["，甲：乙"])
+        self.assertNotIn("第一條", words("紙張", "印刷", ["第一條 凌晨三點後不要開後門，也不要回應敲門聲"]))
         rules = ["一、凌晨三點後不要開後門，也不要回應敲門聲", "二、看到穿雨衣的客人請低頭"]
         self.assertEqual(words("紙張", "印刷", rules),
                          ["一、凌晨三點後不要開後門，", "也不要回應敲門聲", "二、看到穿雨衣的客人請低頭"])

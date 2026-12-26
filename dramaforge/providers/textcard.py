@@ -31,7 +31,7 @@ WORD = re.compile(  # what a line break may not cut
     rf"|[!-~]+{_UNIT}?|[０-９]+(?:[－．：，][０-９]+)*{_UNIT}?|[{_HAN}]+|[^!-~]) ?[{BREAK_AFTER}」』）》〉】〕”]*")
 
 
-ITEM = re.compile(r"[（(]?[0-9０-９一二三四五六七八九十]+[.．、)）]|[-‧・•●①-⑳]")  # the first of a list, not a headline
+ITEM = re.compile(r"[（(]?[0-9０-９一二三四五六七八九十]+[.．、)）]|第[0-9０-９一二三四五六七八九十]+[條項點則][ ：:，、]|[-‧・•●①-⑳]")  # the first of a list, not a headline
 
 
 def parse_note(notes: str) -> tuple[str, str, list[str]] | None:
@@ -52,8 +52,11 @@ def _wrap(text: str, most: float) -> list[str] | None:
     """Few and even lines, broken at punctuation or spaces where that costs no more than one extra line,
     never inside a number, a date or a Latin word. None if a single word is wider than a line."""
     words = WORD.findall(text)
-    if len(words) > 1 and ITEM.fullmatch(words[0].strip()):  # the number of a list item stays with its text
-        words[:2] = [words[0] + words[1]]
+    if number := ITEM.match(text):  # of a list item: stays with its text
+        head = 1
+        while len("".join(words[:head])) < number.end():
+            head += 1
+        words[:head + 1] = ["".join(words[:head + 1])]
     best: list[tuple | None] = [(0.0, [])]  # per number of words used: (cost, the lines)
     for end in range(1, len(words) + 1):
         options = []
@@ -70,14 +73,14 @@ def _wrap(text: str, most: float) -> list[str] | None:
     return best[-1][1] if best[-1] else None
 
 
-def _clean(text: str, rows: list[str]) -> bool:
-    """Every break is at punctuation or a space, so no word can have been cut."""
-    at = 0
+def _cuts(text: str, rows: list[str]) -> int:
+    """Line breaks that are not at punctuation or a space, so that may have cut a word."""
+    at = cuts = 0
     for row in rows[:-1]:
         at = text.index(row, at) + len(row)
         if row[-1] not in BREAK_AFTER + "」』）》〉】〕”" and not text[at:at + 1].isspace():
-            return False
-    return True
+            cuts += 1
+    return cuts
 
 
 def _fit(lines: list[str], width: int, height: int, biggest: int) -> tuple[int, list[str]]:
@@ -86,16 +89,18 @@ def _fit(lines: list[str], width: int, height: int, biggest: int) -> tuple[int, 
     whole = min(biggest, int(width / max(map(_wide, lines))), int(height / 1.5 / len(lines)))
     if whole >= 64:
         return whole, lines
-    fallback = None
+    fallback, fewest = None, 0
     for size in range(biggest, 35, -4):
         if fallback and size < 52:
             break
         parts = [_wrap(ln, width / size) for ln in lines]
         if None not in parts and sum(map(len, parts)) * size * 1.5 <= height:
             made = size, [row for part in parts for row in part]
-            if all(map(_clean, lines, parts)):
+            cuts = sum(map(_cuts, lines, parts))
+            if not cuts:
                 return made
-            fallback = fallback or made
+            if fallback is None or cuts < fewest:
+                fallback, fewest = made, cuts
     if fallback:
         return fallback
     raise ProviderError("too much writing for one text card, or one long word that can't be broken (a web address?); "
