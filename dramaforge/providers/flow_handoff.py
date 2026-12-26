@@ -101,11 +101,16 @@ class FlowHandoffVideo:
                 shutil.move(str(got), dst)
             except OSError as e:  # file still open: wait, don't fall through to a paid provider
                 raise NotReady(f"can't move {got.name} yet ({e}); close it and run `gen` again") from e
-            return VideoResult(path=dst, model=self.model, seconds=req.seconds, cost_usd=0.0,
-                               raw={"ingested_from": got.relative_to(self.root).as_posix(),
-                                    "flow_credits": self.caps.credits(req.seconds, req.resolution)})
+            return self.filed(req, dst)
         self._card(name, req)
         raise NotReady(f"Flow card waiting: handoff/{name}.md (see handoff/BATCH.md)")
+
+    def filed(self, req: VideoRequest, out: Path) -> VideoResult:
+        """The result for a clip that is in the takes folder already."""
+        path = next(p for e in VIDEO_EXT if (p := out.with_suffix(e)).exists())
+        return VideoResult(path=path, model=self.model, seconds=req.seconds, cost_usd=0.0,
+                           raw={"ingested_from": f"handoff/inbox/{self.card_name(req, out)}{path.suffix}",
+                                "flow_credits": self.caps.credits(req.seconds, req.resolution)})
 
     def _card(self, name: str, req: VideoRequest) -> None:
         secs = int(round(req.seconds))
@@ -119,6 +124,7 @@ class FlowHandoffVideo:
             "type": "video", "tool": "Google Flow", "model": "Omni Flash 1.2",
             "settings": settings, "prompt": req.prompt, "files": files,
             "save_result_as": f"handoff/inbox/{name}.mp4",
+            "replaces": req.replaces, "takes": req.takes,
         }, [
             f"# Flow video {name}",
             "",

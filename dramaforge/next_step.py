@@ -60,28 +60,25 @@ def _flow_wanted(project: Project, card: dict) -> bool:
 
 def _inbox_steps(project: Project, clips: list[dict]) -> list[Step]:
     """Downloaded Flow clips are filed whichever workflow is in use: they are already made."""
-    groups: dict[tuple[int, bool], list[str]] = {}
+    by_ep: dict[int, list[str]] = {}
     for c in clips:
         try:
             n, shot = _card_shot(project, c)
         except SchemaError:
             continue
-        if shot is not None:
-            ids = groups.setdefault((n, bool(shot.selected_take)), [])
-            if shot.id not in ids:
-                ids.append(shot.id)
-    # name the shots: a bare `gen` would go on to generate the others.
-    # --force: a new clip of a shot that has a pick was made to replace it.
+        if shot is not None and shot.id not in by_ep.setdefault(n, []):
+            by_ep[n].append(shot.id)
+    # name the shots: a bare `gen` would go on to generate the others
     return [Step("run", f"file {len(ids)} downloaded clips",
-                 f"dramaforge gen {project.root} -e {n} --shots {','.join(ids)}" + (" --force" if picked else ""))
-            for (n, picked), ids in sorted(groups.items())]
+                 f"dramaforge gen {project.root} -e {n} --shots {','.join(ids)}")
+            for n, ids in sorted(by_ep.items()) if ids]
 
 
 def _job_step(project: Project, ep) -> Step | None:
     """Paid jobs already submitted: collect them before making anything new."""
-    jobs = [(s, j[1]) for s in ep.shots if (j := open_job(project, ep.number, s)) is not None]
+    jobs = [(s, j) for s in ep.shots if (j := open_job(project, ep.number, s)) is not None]
     gen = f"dramaforge gen {project.root} -e {ep.number} --shots "
-    good = [s.id for s, j in jobs if not job_blocked(j)]
+    good = [s.id for s, j in jobs if not job_blocked(*j)]
     if good:
         return Step("run", f"ep{ep.number:02d}: collect {len(good)} already submitted jobs (no new charge)",
                     gen + ",".join(good))
@@ -91,7 +88,7 @@ def _job_step(project: Project, ep) -> Step | None:
     if not held:
         return None
     ids = ", ".join(s.id for s, _ in held)
-    if all(job_stuck(j) for _, j in held):
+    if all(job_stuck(j[1]) for _, j in held):
         why = "`gen` prints the file to delete once you've checked fal.ai's request history"
     elif not env("FAL_KEY"):
         why = "FAL_KEY is not set"

@@ -14,7 +14,8 @@ from pathlib import Path
 from unittest import mock
 
 from dramaforge.cli import main
-from dramaforge.generate import BudgetExceeded, generate_episode
+from dramaforge.generate import BudgetExceeded, _only_one_gen, generate_episode
+from dramaforge.flow_batch import ingest, load_cards, todo
 from dramaforge.ledger import Ledger
 from dramaforge.media import MediaError
 from dramaforge.next_step import next_steps
@@ -366,7 +367,93 @@ class SeedanceTest(unittest.TestCase):
         self.p.save_episode(self.ep)
         generate_episode(self.p, self.ep, resolution="360p", takes=1, only=["P01"], force=True, log=QUIET)
         (self.p.root / "handoff/inbox/ep01_P01_t01.mp4").write_bytes(b"x")
-        self.assertTrue(next_steps(self.p)[0].command.endswith("--shots P01 --force"))
+        self.assertTrue(next_steps(self.p)[0].command.endswith("--shots P01"))
+
+    def test_the_workflows_never_claim_the_same_take(self):
+        """Flow card open, then a paid job that hangs, then back to Flow (and with the job deleted)."""
+        for i, (first, delete) in enumerate((f, d) for f in ("flow", "seedance-fal") for d in (False, True)):
+            shot = self.ep.shots[i]
+            shot.continue_from = None
+            other = "seedance-fal" if first == "flow" else "flow"
+            fal = FakeFal(self.clip())
+            fal.submit_error = TimeoutError("read")
+            with self.subTest(first=first, delete=delete), fal.patch():
+                for name in (first, other):
+                    self.p.config.video_providers = [name]
+                    self.gen(shot.id)
+                if delete:
+                    next(self.p.takes_dir(1, shot.id).glob(".*.fal-job")).unlink()
+                card = next(c for c in todo(load_cards(self.p)) if shot.id in c["card"])
+                (self.p.root / card["save_result_as"]).write_bytes(self.clip())
+                self.p.config.video_providers = ["seedance-fal"]
+                self.gen(shot.id)  # filed under either workflow, stuck job or not
+                self.assertEqual(shot.selected_take, f"takes/ep01/{shot.id}/{card['card'][-3:]}.mp4")
+                self.assertEqual(len(fal.submits), 1)
+
+    def test_clip_of_a_card_no_longer_needed_is_not_given_to_another_shot(self):
+        self.p.config.video_providers = ["flow"]
+        self.gen("P01", "P02")
+        fal = FakeFal(self.clip())
+        self.p.config.video_providers = ["seedance-fal"]
+        with fal.patch():
+            self.gen("P01")
+        self.assertEqual(self.ep.shots[0].selected_take, "takes/ep01/P01/t02.mp4")
+        self.assertEqual([c["card"] for c in todo(load_cards(self.p))], ["ep01_P02_t01"])
+        dl = self.tmp / "dl"
+        dl.mkdir()
+        (dl / "video.mp4").write_bytes(self.clip())
+        r = ingest(self.p, dl)
+        self.assertEqual(r.matched, [])
+        self.assertIn("ep01_P01_t01", r.stopped)
+        (dl / "video.mp4").rename(dl / "ep01_P02_t01.mp4")
+        self.assertEqual(len(ingest(self.p, dl).matched), 1)
+
+    def test_several_flow_takes_end_and_keep_the_users_pick(self):
+        self.p.config.video_providers = ["flow"]
+        shot = self.ep.shots[0]
+        gen = lambda: generate_episode(self.p, self.ep, resolution="360p", takes=2, only=["P01"], log=QUIET)  # noqa: E731
+        gen()
+        for n in (1, 2):
+            (self.p.root / f"handoff/inbox/ep01_P01_t0{n}.mp4").write_bytes(self.clip())
+            gen()
+            if n == 1:
+                self.assertEqual(len(todo(load_cards(self.p))), 1)  # the second take is still wanted
+                shot.trim_start = 0.5
+        self.assertEqual((shot.selected_take, shot.trim_start), ("takes/ep01/P01/t01.mp4", 0.5))
+        self.assertEqual(todo(load_cards(self.p)), [])
+        self.assertEqual(len(list(self.p.root.glob("handoff/ep01_P01_*.json"))), 2)
+
+    def test_forced_flow_take_replaces_only_what_it_was_made_for(self):
+        self.p.config.video_providers = ["flow"]
+        shot = self.ep.shots[0]
+        for pick, expect in (("takes/ep01/P01/t08.mp4", "t01"), ("takes/ep01/P01/t09.mp4", "t09")):
+            shot.selected_take = "takes/ep01/P01/t08.mp4"
+            self.p.save_episode(self.ep)
+            generate_episode(self.p, self.ep, resolution="360p", takes=1, only=["P01"], force=True, log=QUIET)
+            card = todo(load_cards(self.p))[0]
+            shot.selected_take = pick
+            (self.p.root / card["save_result_as"]).write_bytes(self.clip())
+            self.gen("P01")
+            self.assertEqual(Path(shot.selected_take).stem, expect)
+
+    def test_flow_clip_survives_a_crash_while_filing(self):
+        self.p.config.video_providers = ["flow"]
+        self.gen("P01")
+        (self.p.root / "handoff/inbox/ep01_P01_t01.mp4").write_bytes(self.clip())
+        with mock.patch.object(Ledger, "record", side_effect=PermissionError("locked")), self.assertRaises(OSError):
+            self.gen("P01")
+        self.gen("P01")
+        self.assertEqual(self.ep.shots[0].selected_take, "takes/ep01/P01/t01.mp4")
+        self.assertEqual(len(Ledger(self.p.root).entries()), 1)
+
+    def test_two_gens_at_once_are_refused(self):
+        fal = FakeFal(self.clip())
+        with fal.patch(), _only_one_gen(self.p), self.assertRaisesRegex(ProviderError, "another `gen`"):
+            self.gen("P01")
+        self.assertEqual(fal.submits, [])
+        with fal.patch():
+            self.gen("P01")
+        self.assertEqual(len(fal.submits), 1)
 
     def test_local_write_error_keeps_the_paid_job(self):
         self.p.config.video_providers = ["seedance-fal", "seedance-2.5-fal"]

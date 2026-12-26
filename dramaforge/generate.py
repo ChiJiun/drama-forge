@@ -6,11 +6,13 @@ When the workflow in use fails or has no key the shot stops; nothing switches by
 from __future__ import annotations
 
 import json
+import os
 import re
+from contextlib import contextmanager
 from dataclasses import asdict
 from pathlib import Path
 
-from .ledger import Ledger
+from .ledger import Ledger, sha256_file
 from .media import MediaError, analyze, extract_frame, letterbox, require_ffmpeg, summary
 from .project import Project
 from .prompts import build_request
@@ -31,12 +33,65 @@ def existing_takes(project: Project, ep: int, shot: Shot) -> list[Path]:
     return sorted(p for p in d.iterdir() if p.suffix in {".mp4", ".mov", ".webm"})
 
 
-def next_take_path(project: Project, ep: int, shot: Shot) -> Path:
-    """A number no take, sidecar or open paid job of this shot uses."""
+def _card_file(project: Project, ep: int, shot: Shot, take: str) -> Path:
+    return project.p("handoff", f"ep{ep:02d}_{shot.id}_{take}.json")
+
+
+def _has_video(out: Path) -> bool:
+    return any(out.with_suffix(e).exists() for e in VIDEO_EXT)
+
+
+def _card_takes(project: Project, ep: int, shot: Shot) -> list[str]:
+    """Take names (t01, ...) that have a Flow card, done or not."""
+    prefix = f"ep{ep:02d}_{shot.id}_"
+    names = (f.stem.removeprefix(prefix) for f in project.p("handoff").glob(prefix + "t*.json"))
+    return sorted(t for t in names if re.fullmatch(r"t\d+", t))
+
+
+def next_take_path(project: Project, ep: int, shot: Shot, provider: str = "") -> Path:
+    """Flow goes on with its open card. Otherwise a number that no take, sidecar, paid job or
+    Flow card of this shot uses, so the two workflows never claim the same take."""
     d = project.takes_dir(ep, shot.id)
-    used = [int(m[1]) for p in d.iterdir() if (m := re.match(r"\.?t(\d+)", p.name))]
+    cards = _card_takes(project, ep, shot)
+    if provider == "flow":
+        for t in cards:
+            if not _has_video(d / f"{t}.mp4") and not job_path(d / f"{t}.mp4").exists():
+                return d / f"{t}.mp4"
+    used = [int(m[1]) for p in d.iterdir() if (m := re.match(r"\.?t(\d+)", p.name))] + [int(t[1:]) for t in cards]
     n = max([len(list(d.glob("t*.json"))), *used]) + 1
     return d / f"t{n:02d}.mp4"
+
+
+def good_takes(project: Project, ep: int, shot: Shot) -> int:
+    """Takes that passed the review, or that the user picked anyway."""
+    good = {Path(shot.selected_take).stem.split("_")[0]} if shot.selected_take else set()
+    for f in project.takes_dir(ep, shot.id).glob("t*.json"):
+        if re.fullmatch(r"t\d+", f.stem) and not json.loads(f.read_text(encoding="utf-8")).get("review"):
+            good.add(f.stem)
+    return len(good)
+
+
+@contextmanager
+def _only_one_gen(project: Project):
+    """Two `gen` runs on one project could buy the same shot twice and overwrite each
+    other's picks. The OS drops the lock when the process ends, however it ends."""
+    with open(project.p("log", "gen.lock"), "a+b") as f:
+        try:
+            if os.name == "nt":
+                import msvcrt
+                f.seek(0)
+                msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as e:
+            raise ProviderError("another `gen` is running on this project; wait for it to finish") from e
+        try:
+            yield
+        finally:
+            if os.name == "nt":
+                f.seek(0)
+                msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
 
 
 def review_take(path: Path, shot: Shot) -> tuple[list[str], list[str]]:
@@ -110,16 +165,21 @@ def open_job(project: Project, ep: int, shot: Shot) -> tuple[Path, dict] | None:
     return None
 
 
-def flow_clip(project: Project, ep: int, shot: Shot) -> Path | None:
-    """Take path for a Flow clip of this shot that sits in the inbox, not filed yet."""
-    prefix = f"ep{ep:02d}_{shot.id}_"
-    for f in sorted(project.p("handoff", "inbox").glob(prefix + "t*")):
+def flow_clips(project: Project, ep: int, shot: Shot) -> list[Path]:
+    """Take paths of this shot's Flow clips that are not filed yet: downloaded to the inbox,
+    or moved out of it by a `gen` that broke off before writing the sidecar."""
+    prefix, inbox, found = f"ep{ep:02d}_{shot.id}_", project.p("handoff", "inbox"), set()
+    for f in inbox.glob(prefix + "t*"):
         take = f.stem.removeprefix(prefix)
-        if f.suffix in VIDEO_EXT and re.fullmatch(r"t\d+", take):
-            out = project.takes_dir(ep, shot.id) / f"{take}.mp4"
-            if not any(out.with_suffix(e).exists() for e in VIDEO_EXT):
-                return out
-    return None
+        out = project.takes_dir(ep, shot.id) / f"{take}.mp4"
+        if re.fullmatch(r"t\d+", take) and not _has_video(out) \
+                and any((inbox / f"{f.stem}{e}").exists() for e in VIDEO_EXT):
+            found.add(out)
+    for take in _card_takes(project, ep, shot):
+        out = project.takes_dir(ep, shot.id) / f"{take}.mp4"
+        if _has_video(out) and not out.with_suffix(".json").exists() and not job_path(out).exists():
+            found.add(out)
+    return sorted(found)
 
 
 def committed_cost(project: Project) -> float:
@@ -156,12 +216,14 @@ def _file_take(project: Project, ep: Episode, shot: Shot, provider: str, req: Vi
     Only then is its paid job closed, so an error anywhere in here means "do this again",
     never "buy it again". Safe to repeat. Returns whether the take passed the review."""
     issues, warnings = review_take(res.path, shot)
-    sidecar = {"provider": provider, "model": res.model, "request": asdict(req),
-               "cost_usd": cost, "review": issues, "warnings": warnings, "raw": res.raw}
-    res.path.with_suffix(".json").write_text(json.dumps(sidecar, ensure_ascii=False, indent=2) + "\n",
-                                             encoding="utf-8")
-    rid = res.raw.get("request_id")
-    if rid is None or all((r.get("extra") or {}).get("request_id") != rid for r in ledger.entries()):
+    rid, path = res.raw.get("request_id"), res.path.relative_to(project.root).as_posix()
+    known = [r for r in ledger.entries() if r.get("kind") == "video" and r.get("output") == path]
+    if rid is not None:
+        known = [r for r in ledger.entries() if (r.get("extra") or {}).get("request_id") == rid]
+    elif known:
+        digest = sha256_file(res.path)
+        known = [r for r in known if r.get("sha256") == digest]
+    if not known:
         ledger.record(kind="video", episode=ep.number, shot=shot.id, tool=provider, model=res.model,
                       prompt=res.sent_prompt if res.sent_prompt is not None else req.prompt,
                       refs=res.sent_refs if res.sent_refs is not None else req.ref_images,
@@ -170,7 +232,6 @@ def _file_take(project: Project, ep: Episode, shot: Shot, provider: str, req: Vi
                       extra={"review": issues, "warnings": warnings, **res.raw})
     notes = issues + [f"warn: {w}" for w in warnings]
     log(f"  {shot.id}: {provider} -> {res.path.name}{' (' + '; '.join(notes) + ')' if notes else ''}")
-    path = res.path.relative_to(project.root).as_posix()
     replace = reselect or (req.replaces is not None and shot.selected_take == req.replaces)
     if outdated:
         log(f"  {shot.id}: {res.path.name} was made from earlier settings; kept but not selected (`select` to use it)")
@@ -179,8 +240,36 @@ def _file_take(project: Project, ep: Episode, shot: Shot, provider: str, req: Vi
             shot.trim_start = 0.0
         shot.selected_take = path
         project.save_episode(ep)
+    sidecar = {"provider": provider, "model": res.model, "request": asdict(req),
+               "cost_usd": cost, "review": issues, "warnings": warnings, "raw": res.raw}
+    res.path.with_suffix(".json").write_text(json.dumps(sidecar, ensure_ascii=False, indent=2) + "\n",
+                                             encoding="utf-8")
     job_path(res.path).unlink(missing_ok=True)
     return not issues
+
+
+def file_flow_clips(project: Project, ep: Episode, shot: Shot, *, resolution: str, ledger: Ledger,
+                    reselect: bool, log) -> tuple[bool, int]:
+    """File every downloaded Flow clip of the shot, by card name, whichever workflow is in
+    use. Generates nothing. Returns (anything there, good takes the cards asked for)."""
+    clips = flow_clips(project, ep.number, shot)
+    flow, asked = video_provider("flow", project.root), 1
+    for out in clips:
+        card_file = _card_file(project, ep.number, shot, out.stem)
+        card = json.loads(card_file.read_text(encoding="utf-8")) if card_file.exists() else {}
+        cont = _continuity_path(project, ep, shot)
+        req = _provider_request(project, ep, shot, flow, flow.caps.fit_resolution(resolution) or "720p", None,
+                                cont and cont[0])
+        req.seconds = flow.caps.fit_duration(req.seconds) or req.seconds
+        req.replaces, req.takes = card.get("replaces"), card.get("takes", 1)
+        asked = max(asked, req.takes)
+        try:
+            res = flow.generate(req, out) if not _has_video(out) else flow.filed(req, out)
+        except NotReady as e:
+            log(f"  {shot.id}: {e}")
+            continue
+        _file_take(project, ep, shot, "flow", req, res, 0.0, ledger, log, reselect=reselect)
+    return bool(clips), asked
 
 
 def collect_open_job(project: Project, ep: Episode, shot: Shot, out: Path, job: dict, *, resolution: str,
@@ -237,7 +326,15 @@ def generate_shot(project: Project, ep: Episode, shot: Shot, *, resolution: str,
     """Generate `takes` good takes. With reselect, the first new good take replaces the
     current selection (used by `gen --force`, e.g. final-quality re-renders)."""
     made: list[Path] = []
+    filed, asked = file_flow_clips(project, ep, shot, resolution=resolution, ledger=ledger, reselect=reselect, log=log)
     choice = choose(project, ep.number, shot, resolution)
+    if filed:  # filing never spends money; Flow goes on only while more takes were asked for
+        takes = max(takes, asked)
+        missing = takes - good_takes(project, ep.number, shot)
+        if choice.provider != "flow" or reselect or missing <= 0:
+            return made
+    else:
+        missing = takes
     job = open_job(project, ep.number, shot)
     if job is not None:
         made = collect_open_job(project, ep, shot, *job, resolution=resolution, ledger=ledger,
@@ -246,20 +343,6 @@ def generate_shot(project: Project, ep: Episode, shot: Shot, *, resolution: str,
         if open_job(project, ep.number, shot) is None or choice.provider is None or choice.paid \
                 or (shot.selected_take and not reselect):
             return made
-    clip = flow_clip(project, ep.number, shot) if choice.provider != "flow" else None
-    if clip is not None:
-        flow = video_provider("flow", project.root)
-        cont = _continuity_path(project, ep, shot)
-        req = _provider_request(project, ep, shot, flow, flow.caps.fit_resolution(resolution) or "720p", None,
-                                cont and cont[0])
-        req.seconds = flow.caps.fit_duration(req.seconds) or req.seconds
-        try:
-            res = flow.generate(req, clip)
-        except NotReady as e:
-            log(f"  {shot.id}: {e}")
-            return made
-        _file_take(project, ep, shot, "flow", req, res, 0.0, ledger, log, reselect=reselect)
-        return [res.path]
     if choice.provider is None:
         log(f"  {shot.id}: stopped, the workflow in use can't do this shot -> {'; '.join(choice.reasons)}")
         return made
@@ -269,15 +352,15 @@ def generate_shot(project: Project, ep: Episode, shot: Shot, *, resolution: str,
         return made
     if choice.paid:
         require_ffmpeg()  # a clip we can't review is money wasted
-    budget = takes + max(0, project.config.auto_retry)
+    budget = missing + max(0, project.config.auto_retry)
     good = 0
-    while good < takes and budget > 0:
+    while good < missing and budget > 0:
         budget -= 1
         _check_budget(project, shot, choice, ledger, log)
         prov = video_provider(choice.provider, project.root)
         req = _provider_request(project, ep, shot, prov, choice.resolution or resolution, choice.gen_seconds, cont)
-        req.replaces = shot.selected_take if reselect else None
-        out = next_take_path(project, ep.number, shot)
+        req.replaces, req.takes = shot.selected_take if reselect else None, takes
+        out = next_take_path(project, ep.number, shot, choice.provider)
         try:
             res = prov.generate(req, out)
         except NotReady as e:
@@ -310,10 +393,12 @@ def generate_shot(project: Project, ep: Episode, shot: Shot, *, resolution: str,
 def generate_episode(project: Project, ep: Episode, *, resolution: str, takes: int,
                      only: list[str] | None = None, force: bool = False, log=print) -> None:
     ledger = Ledger(project.root)
-    for shot in ep.shots:
-        if only and shot.id not in only:
-            continue
-        if shot.selected_take and not force and open_job(project, ep.number, shot) is None:
-            continue
-        generate_shot(project, ep, shot, resolution=resolution, takes=takes, ledger=ledger,
-                      reselect=force, log=log)
+    with _only_one_gen(project):
+        for shot in ep.shots:
+            if only and shot.id not in only:
+                continue
+            if shot.selected_take and not force and open_job(project, ep.number, shot) is None \
+                    and not flow_clips(project, ep.number, shot):
+                continue
+            generate_shot(project, ep, shot, resolution=resolution, takes=takes, ledger=ledger,
+                          reselect=force, log=log)

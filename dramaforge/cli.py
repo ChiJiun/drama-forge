@@ -146,7 +146,7 @@ def cmd_flow(a):
         print(f"{len(made)} upscale cards")
     st = flow_status(p)
     for c in st["cards"]:
-        state = "done" if c["_done"] else ("downloaded" if c["_in_inbox"] else "to do")
+        state = "done" if c["_done"] else ("downloaded" if c["_in_inbox"] else "to do" if c["_needed"] else "not needed")
         print(f"  {c['card']:24} {c['type']:7} {state}")
     for f in st["stray"]:
         print(f"  ! inbox file matches no card: {f}")

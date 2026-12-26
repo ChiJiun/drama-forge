@@ -17,9 +17,11 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .generate import good_takes
 from .ledger import Ledger
 from .media import MediaError, summary
 from .project import Project
+from .schema import SchemaError
 
 VIDEO_EXT = {".mp4", ".mov", ".webm"}
 IMAGE_EXT = {".png", ".jpg", ".jpeg", ".webp"}
@@ -50,8 +52,27 @@ def _in_inbox(project: Project, c: dict) -> bool:
     return any((project.p("handoff", "inbox", f"{c['card']}{e}")).exists() for e in exts)
 
 
+def _needed(project: Project, c: dict, episodes: dict) -> bool:
+    """False when the shot got its take some other way (Seedance, a manual pick) after the
+    card was written: making it would waste credits."""
+    if c["type"] != "video" or "takes" not in c:
+        return True
+    ep, shot_id, _ = _parse_video_card(c["card"])
+    n = int(ep[2:])
+    if n not in episodes:
+        try:
+            episodes[n] = project.load_episode(n) if project.episode_path(n).exists() else None
+        except SchemaError:  # `validate` reports it; don't hide the card
+            return True
+    shot = next((s for s in episodes[n].shots if s.id == shot_id), None) if episodes[n] else None
+    if shot is None:
+        return False
+    return not shot.selected_take or shot.selected_take == c.get("replaces") \
+        or good_takes(project, n, shot) < c["takes"]
+
+
 def load_cards(project: Project) -> list[dict]:
-    cards = []
+    cards, episodes = [], {}
     for f in project.p("handoff").glob("*.json"):
         try:
             c = json.loads(f.read_text(encoding="utf-8"))
@@ -62,6 +83,7 @@ def load_cards(project: Project) -> list[dict]:
         c.setdefault("type", "video")
         c["_done"] = _done(project, c)
         c["_in_inbox"] = _in_inbox(project, c)
+        c["_needed"] = _needed(project, c, episodes)
         cards.append(c)
     order = {"image": 0, "video": 1, "upscale": 2}
     cards.sort(key=lambda c: (order.get(c["type"], 9), c["card"]))
@@ -69,6 +91,12 @@ def load_cards(project: Project) -> list[dict]:
 
 
 def todo(cards: list[dict]) -> list[dict]:
+    """Cards that still have to be made in Flow."""
+    return [c for c in open_cards(cards) if c["_needed"]]
+
+
+def open_cards(cards: list[dict]) -> list[dict]:
+    """Cards without a clip, also those no longer needed (their clip may still turn up)."""
     return [c for c in cards if not c["_done"] and not c["_in_inbox"]]
 
 
@@ -191,7 +219,7 @@ def _epoch(ts: str) -> float:
 def ingest(project: Project, src_dir: Path, *, dry_run: bool = False,
            tolerance: float = 1.6) -> IngestResult:
     res = IngestResult()
-    cards = todo(load_cards(project))
+    cards = open_cards(load_cards(project))
     if not cards:
         return res
     seen_file = project.p("handoff", "ingested.json")
@@ -221,8 +249,13 @@ def ingest(project: Project, src_dir: Path, *, dry_run: bool = False,
             place(f, c)
             files.remove(f)
     # 2) download order, type and length must agree
+    extra = [c["card"] for c in left if not c["_needed"]]
     for f in files:
         is_img = kinds[f][0] == "image"
+        if extra and not is_img:  # was it made before or after that shot got its take elsewhere?
+            res.stopped = (f"can't tell by download order which card {f.name} belongs to: {', '.join(extra[:4])} "
+                           "may or may not have been made. Put the card name in each file name, then ingest again.")
+            break
         want = "image" if is_img else ("video", "upscale")
         c = next((c for c in left if c["type"] in want), None)
         if c is None:

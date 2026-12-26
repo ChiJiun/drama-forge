@@ -87,6 +87,7 @@ class VideoRequest:
     seed: int | None = None
     label: str = ""
     replaces: str | None = None  # selected take this one is meant to replace (`gen --force`)
+    takes: int = 1  # good takes the shot should end up with (Flow cards keep it)
 
 
 @dataclass

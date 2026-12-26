@@ -91,12 +91,12 @@ def _write_job(path: Path, job: dict) -> None:
 
 def job_stuck(job: dict) -> bool:
     """Only a person can settle it: we don't know if fal took it, or fal no longer has it."""
-    return not job.get("saved") and (not job.get("status_url") or bool(job.get("lost")))
+    return not job.get("status_url") or bool(job.get("lost"))
 
 
-def job_blocked(job: dict) -> bool:
+def job_blocked(out: Path, job: dict) -> bool:
     """Collecting it again right now would not help (`gen` still tries when asked to)."""
-    if job.get("saved"):
+    if job.get("saved") and out.exists():
         return False
     return job_stuck(job) or not env("FAL_KEY") or job.get("collects", 0) >= MAX_COLLECTS
 
