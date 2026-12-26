@@ -17,7 +17,7 @@ from .media import MediaError, analyze, extract_frame, letterbox, require_ffmpeg
 from .project import Project
 from .prompts import build_request
 from .providers import video_provider
-from .providers.base import AccountError, NotReady, ProviderError, VideoRequest, VideoResult, resolution_lines
+from .providers.base import AccountError, ChargedError, NotReady, ProviderError, VideoRequest, VideoResult, resolution_lines
 from .providers.fal_seedance import MAX_COLLECTS, job_path, read_job, write_job
 from .providers.flow_handoff import VIDEO_EXT
 from .router import Choice, choose
@@ -442,11 +442,13 @@ def generate_shot(project: Project, live: _Live, shot: Shot, *, resolution: str,
             return made
         except (ProviderError, MediaError, OSError) as e:
             log(f"  {shot.id}: stopped, {choice.provider} failed ({e})")
-            account = isinstance(e, AccountError)
+            charged = isinstance(e, ChargedError)
+            account = charged or isinstance(e, AccountError)  # the other shots would fail too
             ledger.record(kind="video-error", episode=ep.number, shot=shot.id,
                           tool=choice.provider, model=getattr(prov, "model", "?"),
                           prompt=req.prompt, refs=req.ref_images, output=None,
-                          seconds=req.seconds, extra={"error": str(e)[:500], "account": account})
+                          seconds=req.seconds, cost_usd=choice.est_cost if charged else None,
+                          extra={"error": str(e)[:500], "account": account, "charged": charged})
             if account:
                 raise
             return made
