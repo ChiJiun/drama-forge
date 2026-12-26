@@ -194,6 +194,7 @@ class SeedanceTest(unittest.TestCase):
             self.gen("P01")
         self.assertEqual(len(fal.submits), 1)
         self.assertEqual(list(self.p.root.rglob(".*.fal-job")), [])
+        self.p.config.budget_usd = 100
         step = next_steps(self.p)[0]  # the others go on by themselves, this one doesn't
         self.assertEqual(step.kind, "run")
         self.assertNotIn("P01", step.command)
@@ -893,6 +894,10 @@ class SeedanceTest(unittest.TestCase):
         self.assertEqual(fal.submits, [])
 
     def test_next_uses_the_key_when_there_is_one_and_stops_when_not(self):
+        step = next_steps(self.p)[0]
+        self.assertEqual(step.kind, "human")
+        self.assertIn("No spending limit", step.what)
+        self.p.config.budget_usd = 100
         step = next_steps(self.p)[0]
         self.assertEqual(step.kind, "run")
         self.assertIn("at most US$", step.what)
