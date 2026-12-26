@@ -430,7 +430,8 @@ def cmd_ledger(a):
 
 def cmd_archive(a):
     p = Project.load(a.project)
-    out = p.p("out", f"{p.config.title}_process_files.zip")
+    title = "".join("_" if ch in '<>:"/\\|?*' else ch for ch in p.config.title)
+    out = p.p("out", f"{title}_process_files.zip")
     keep = ["project.json", "bible.json", "episodes", "refs", "takes", "audio", "handoff", "log", "out"]
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         for k in keep:

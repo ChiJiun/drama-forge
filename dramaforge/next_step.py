@@ -98,7 +98,7 @@ def _gen_step(project: Project, n: int, shots: list) -> Step:
         elif c.paid and account and rows[-1]["tool"] == c.provider:
             held[s.id] = f"{c.provider} stopped: {rows[-1]['extra']['error'][:200]}. Fix that, then run"
         elif c.paid and any(r["episode"] == n and r["shot"] == s.id and r["tool"] == c.provider
-                            and not (r.get("extra") or {}).get("account") for r in rows):
+                            and (not (x := r.get("extra") or {}).get("account") or x.get("charged")) for r in rows):
             held[s.id] = (f"{s.id} already had a paid try with {c.provider} and has no selected take; look at "
                           "`dramaforge takes`, then `select` one, change the shot, or run this to pay for a new try")
         elif s.continue_from in held:  # it has to wait too

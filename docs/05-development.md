@@ -79,7 +79,7 @@ python -m dramaforge archive myshow             # 過程檔 zip
 - 劇本匯入：`import` 會檢查欄位、台詞長度與秒數，有問題就列出來、不寫檔。有畫面文字的鏡頭標成 `still`，由 `textcard` 用真字型排版，不送影片模型，不花錢。
 - 一路執行：`run` 會連續執行 `next` 的指令，停在瀏覽器、審片、使用者同意三種關卡。範例劇本用 mock 從 `import` 跑到規格合格的成片。
 - 搬移：`workflow` 可換工具和帳號名稱，未完成的卡會跟著改，素材整理到 `handoff/pack/`。**Gemini App 的卡沒有在真的網頁上做過**；官方說明沒寫有沒有可見浮水印，第一支要先檢查。
-- Gemini Omni：請求欄位已照官方文件與 google-genai 2.31.0 的型別修正，用假的 client 測過，**還沒用真金鑰驗證**。它不像 Seedance 有 `.fal-job`，送出後斷線要到 Google 後台確認有沒有扣款。
+- Gemini Omni：請求欄位已照官方文件與 google-genai 2.31.0 的型別修正，用假的 client 測過，**還沒用真金鑰驗證**。它不像 Seedance 有 `.fal-job` 可以重新收件：送出後沒拿到影片（斷線、逾時、下載失敗）時，會把估計費用計入預算並停下整批，再由人到 Google 後台確認。
 - 影片檔不在 git 裡，換機器時要把專案的 `takes/` 一起複製過去才能 `build`。
 
 ## 5. 最大的痛點：檔案搬運

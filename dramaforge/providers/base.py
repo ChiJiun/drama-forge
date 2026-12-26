@@ -23,6 +23,11 @@ class AccountError(ProviderError):
     """Key refused, balance used up or service out of reach: every other shot would fail too."""
 
 
+class ChargedError(ProviderError):
+    """Sent, and charged as far as anyone can tell, but there is no clip: count the cost and stop the run,
+    or a download problem buys every shot of the episode without getting one."""
+
+
 class NotReady(ProviderError):
     """Raised by hand-off providers when the job was queued but no file exists yet."""
 

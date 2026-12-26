@@ -2,6 +2,7 @@
 
 複製這份檔案，把 `【】` 換成你的內容，整份交給 agent。中文寫就好。填好的樣子見 `script-example.md`。
 請保留標題、欄位名稱和表格的欄位順序，程式靠它們讀取：`python -m dramaforge import 新專案資料夾 劇本.md`。
+看不懂的地方會列出是哪一格，全部改好才會建立專案，不會默默略過。
 
 - **必填**：沒填 agent 會停下來問你。
 - **選填**：留空就由 agent 決定。
@@ -42,7 +43,7 @@
 |---|---|---|
 | A. Google Flow（預設） | Google AI 訂閱點數 | 先在 Chrome 登入 Flow，生成時由瀏覽器操作 |
 | B. Seedance | fal.ai 餘額，按秒計費 | 設好 `FAL_KEY` |
-| C. Gemini Omni | Gemini API，按秒計費，沒有免費層 | 設好 `GEMINI_API_KEY` |
+| C. Gemini Omni | Gemini API，按秒計費，沒有免費層 | 設好 `GEMINI_API_KEY`。定裝圖和場景圖仍在 Flow 做 |
 | D. Gemini App | Google AI 訂閱方案 | 先在瀏覽器登入 Gemini。最多 5 張參考圖，一般方案每段最長 10 秒 |
 
 整集只選一種，混用時臉和色調容易跑掉。中途要換帳號或換工具，一個指令就能搬過去。

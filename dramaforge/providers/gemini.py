@@ -21,14 +21,16 @@ import time
 import wave
 from pathlib import Path
 
-from .base import (AccountError, Capabilities, ImageRequest, ProviderError, TTSRequest, VideoRequest,
+from .base import (AccountError, Capabilities, ChargedError, ImageRequest, ProviderError, TTSRequest, VideoRequest,
                    VideoResult, env)
 
 
-POLL_SECONDS, MAX_POLLS = 5, 120
+POLL_SECONDS, MAX_POLLS, DOWNLOAD_TRIES = 5, 120, 3
 
 
-def _client():
+def _client(once: bool = False):
+    """`once`: the SDK resends on 429 and 5xx by itself; a paid submit must go out one time only.
+    -1 because google-genai 2.31 turns 0 into 1 and the Interactions API reads 1 as one resend."""
     try:
         from google import genai  # type: ignore
     except ImportError as e:  # pragma: no cover
@@ -36,7 +38,7 @@ def _client():
     key = env("GEMINI_API_KEY") or env("GOOGLE_API_KEY")
     if not key:
         raise ProviderError("set GEMINI_API_KEY")
-    return genai.Client(api_key=key)
+    return genai.Client(api_key=key, **({"http_options": {"retry_options": {"attempts": -1}}} if once else {}))
 
 
 def _sdk_installed() -> bool:
@@ -76,15 +78,17 @@ class GeminiOmniVideo:
 
     def _upload(self, client, path: str):
         f = client.files.upload(file=path)
-        while getattr(f, "state", None) and str(f.state).endswith("PROCESSING"):
+        for _ in range(MAX_POLLS):
+            if not str(getattr(f, "state", "")).endswith("PROCESSING"):
+                return f
             time.sleep(2)
             f = client.files.get(name=f.name)
-        return f
+        raise ProviderError(f"{path} is still being processed after the upload")
 
     def generate(self, req: VideoRequest, out: Path) -> VideoResult:
         if req.kind == "frames2v" and req.seconds > 10:
             raise ProviderError("first/last-frame mode is limited to 10 s")
-        client = _client()
+        client, submit = _client(), _client(once=True)
         frames = [p for p in (req.first_frame, req.last_frame) if p]
         refs = [] if frames else req.ref_images[: self.caps.max_ref_images]
         prompt = req.prompt
@@ -95,14 +99,15 @@ class GeminiOmniVideo:
         if len(frames) == 1 or refs:
             task = "image_to_video" if frames else "reference_to_video"
             extra["generation_config"] = {"video_config": {"task": task}}
-        interaction = None
+        interaction, sent = None, False
         try:
             parts: list[dict] = []
             for path in frames or refs:
                 f = self._upload(client, path)
                 parts.append({"type": "image", "uri": f.uri, "mime_type": f.mime_type})
             parts.append({"type": "text", "text": prompt})
-            interaction = client.interactions.create(
+            sent = True
+            interaction = submit.interactions.create(
                 model=self.model,
                 input=parts,
                 response_format={
@@ -116,13 +121,17 @@ class GeminiOmniVideo:
                 **extra,
             )
             self._save(client, interaction, out)
-        except ProviderError:
-            raise
         except Exception as e:  # the SDK has several error families; none may escape unrecorded
-            paid = f" (already generated, interaction {interaction.id})" if interaction is not None else ""
             code = getattr(e, "status_code", None) or getattr(e, "code", None)
-            kind = AccountError if code in {401, 403, 429} else ProviderError
-            raise kind(f"Gemini: {type(e).__name__}: {e}{paid}"[:500]) from e
+            refused = isinstance(code, int) and 400 <= code < 500 and code != 408
+            if interaction is not None:
+                kind, note = ChargedError, f"already generated, interaction {interaction.id}"
+            elif sent and not refused and not isinstance(e, ProviderError):
+                kind, note = ChargedError, "no clear answer, it may have been generated and charged"
+            else:
+                kind, note = AccountError if code in {401, 403, 429} else ProviderError, "nothing was generated"
+            raise kind(f"Gemini: {type(e).__name__}: {str(e)[:300]} ({note}; check the usage page before trying again)"
+                       if kind is ChargedError else f"Gemini: {type(e).__name__}: {str(e)[:400]} ({note})") from e
         return VideoResult(
             path=out, model=self.model, seconds=req.seconds,
             cost_usd=self.caps.cost(req.seconds, req.resolution),
@@ -147,8 +156,15 @@ class GeminiOmniVideo:
             if state.endswith("FAILED"):
                 raise ProviderError(f"generation failed (interaction {interaction.id})")
             if not state.endswith("PROCESSING"):
-                client.files.download(file=video.uri, destination=str(out))
-                return
+                for left in reversed(range(DOWNLOAD_TRIES)):
+                    try:
+                        client.files.download(file=video.uri, destination=str(out))
+                        return
+                    except Exception:
+                        out.unlink(missing_ok=True)
+                        if not left:
+                            raise
+                        time.sleep(POLL_SECONDS)
             time.sleep(POLL_SECONDS)
         raise ProviderError(f"video still processing after {MAX_POLLS * POLL_SECONDS}s (interaction {interaction.id})")
 

@@ -7,14 +7,21 @@ from types import SimpleNamespace as NS
 from unittest import mock
 
 from dramaforge.providers import gemini
-from dramaforge.providers.base import AccountError, ProviderError, VideoRequest
+from dramaforge.generate import generate_episode
+from dramaforge.ledger import Ledger
+from dramaforge.next_step import next_steps
+from dramaforge.project import Project
+from dramaforge.providers.base import AccountError, ChargedError, ProviderError, VideoRequest
+from dramaforge.script_import import import_script
 
+TEMPLATES = Path(__file__).resolve().parents[1] / "templates"
 URI = "https://generativelanguage.googleapis.com/v1beta/files/abc123:download?alt=media"
 
 
 class FakeClient:
     def __init__(self, video=None, error=None, states=("PROCESSING", "ACTIVE")):
         self.sent, self.states, self.asked, self.downloaded = None, list(states), [], None
+        self.creates = 0
         self.files = NS(upload=lambda file: NS(uri=f"up://{Path(file).name}", mime_type="image/png", state="ACTIVE"),
                         get=self._get, download=self._download)
         self.interactions = NS(create=self._create)
@@ -22,6 +29,7 @@ class FakeClient:
 
     def _create(self, **kw):
         self.sent = kw
+        self.creates += 1
         if self.error:
             raise self.error
         return NS(id="i1", output_video=self.video)
@@ -43,13 +51,19 @@ class GeminiOmniTest(unittest.TestCase):
 
     def run_it(self, client, **kw):
         req = VideoRequest(1, "S01", "a prompt", kw.pop("seconds", 5.0), **kw)
-        with mock.patch.object(gemini, "_client", lambda: client), mock.patch.object(gemini, "POLL_SECONDS", 0):
+        self.clients = []
+
+        def make(**kw):
+            self.clients.append(kw)
+            return client
+        with mock.patch.object(gemini, "_client", make), mock.patch.object(gemini, "POLL_SECONDS", 0):
             return gemini.GeminiOmniVideo().generate(req, self.out)
 
     def test_references_request_and_uri_download(self):
         c = FakeClient()
         res = self.run_it(c, kind="ref2v", resolution="360p", ref_images=["a.png", "s.png"],
                           ref_labels=["阿哲", "the store"])
+        self.assertEqual(self.clients, [{}, {"once": True}])  # the paid submit goes through the one that never resends
         self.assertEqual(c.sent["response_format"], {"type": "video", "aspect_ratio": "9:16", "resolution": "360p",
                                                      "duration": "5s", "delivery": "uri"})
         self.assertEqual(c.sent["generation_config"], {"video_config": {"task": "reference_to_video"}})
@@ -76,13 +90,57 @@ class GeminiOmniTest(unittest.TestCase):
         refused.status_code = 429
         with self.assertRaises(AccountError):
             self.run_it(FakeClient(error=refused))
-        with self.assertRaises(ProviderError) as e:
+        with self.assertRaises(ChargedError):  # it may have been made
             self.run_it(FakeClient(error=TimeoutError("lost")))
-        self.assertNotIsInstance(e.exception, AccountError)
-        with self.assertRaisesRegex(ProviderError, "i1"):
+        with self.assertRaisesRegex(ChargedError, "i1"):
             self.run_it(FakeClient(states=["FAILED"]))
+        bad = RuntimeError("bad prompt")
+        bad.status_code = 400
+        with self.assertRaises(ProviderError) as e:
+            self.run_it(FakeClient(error=bad))
+        self.assertNotIsInstance(e.exception, (AccountError, ChargedError))
         with self.assertRaises(ProviderError):
             self.run_it(FakeClient(), kind="frames2v", seconds=12.0)
+
+    def test_download_is_tried_again_before_giving_up(self):
+        c = FakeClient()
+        good, tries = c.files.download, []
+
+        def flaky(**kw):
+            tries.append(1)
+            if len(tries) < 3:
+                raise ConnectionError("reset")
+            good(**kw)
+        c.files.download = flaky
+        self.run_it(c)
+        self.assertEqual((len(tries), self.out.read_bytes()), (3, b"clip"))
+
+    def test_a_charge_without_a_clip_is_counted_and_stops_the_run(self):
+        c = FakeClient(states=["ACTIVE"])
+        c.files.download = mock.Mock(side_effect=ConnectionError("reset"))
+        root = Path(self.tmp.name) / "show"
+        import_script(root, TEMPLATES / "script-example.md")
+        p = Project.load(root)
+        p.config.video_providers, p.config.budget_usd = ["gemini-omni"], 0.15
+        for item in [*p.bible.characters, *p.bible.locations]:
+            for ref in item.ref_images:
+                p.resolve(ref).write_bytes(b"x")
+        with mock.patch.object(gemini, "_client", lambda **_: c), mock.patch.object(gemini, "POLL_SECONDS", 0), \
+                mock.patch.object(gemini, "_sdk_installed", lambda: True), \
+                mock.patch.dict("os.environ", {"GEMINI_API_KEY": "fake"}), \
+                mock.patch("dramaforge.generate.require_ffmpeg"):
+            def gen():
+                generate_episode(p, p.load_episode(1), resolution="360p", takes=1, log=lambda *_: None)
+            with self.assertRaises(ChargedError):
+                gen()
+            self.assertEqual(c.creates, 1)  # not one per shot
+            self.assertAlmostEqual(Ledger(root).total_cost(), 0.0928)
+            p.config.confirm_storyboard = False
+            step = next_steps(p)[0]  # only the text cards, which are free, may go on
+            self.assertTrue(step.kind == "run" and step.command.endswith("--shots S07,S13"), step)
+            with self.assertRaisesRegex(ProviderError, "budget"):
+                gen()
+            self.assertEqual(c.creates, 1)
 
 
 if __name__ == "__main__":
