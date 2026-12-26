@@ -5,8 +5,8 @@
     dramaforge flow PROJECT upscale [-e 1]     cards to upscale picked takes to 1080p (free <= 10 s)
 
 Ingest matches downloads to cards without renaming: a file whose name contains a
-card name goes to that card; the rest are matched in download order to pending
-cards in BATCH order, checking each clip's length against its card. On the first
+card name goes to that card; a 1080p upscale goes to the clip it looks like; the
+rest are matched in download order to pending cards in BATCH order, checking each clip's length against its card. On the first
 mismatch it stops, so a skipped card never shifts every later clip.
 """
 from __future__ import annotations
@@ -18,9 +18,9 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .generate import good_takes, open_job
+from .generate import _continuity_path, good_takes, open_job
 from .ledger import Ledger
-from .media import MediaError, summary
+from .media import MediaError, fingerprint, summary, unlike
 from .project import Project
 from .providers.fal_seedance import job_blocked
 from .providers.flow_handoff import HANDOFF
@@ -81,6 +81,11 @@ def _needed(project: Project, c: dict, episodes: dict) -> bool:
     job = open_job(project, n, shot)
     if job is not None and not job_blocked(*job):  # paid for elsewhere already: collect that one first
         return False
+    if shot.continue_from and shot.kind != "still":  # drawn from the end of another shot: has that been picked again?
+        cont = _continuity_path(project, episodes[n], shot)
+        frame = next((f["path"] for f in c.get("files", []) if f["role"] == "first_frame"), "")
+        if cont is None or not frame.endswith(cont[0].name):
+            return False  # `gen` writes the card again when there is a frame to go on from
     if "takes" not in c:
         return True
     return not shot.selected_take or shot.selected_take == c.get("replaces") \
@@ -239,6 +244,13 @@ def move_cards(project: Project) -> int:
     return n
 
 
+def account_label(project: Project, c: dict) -> str:
+    """Whose clip an upscale card is about: said whenever more than one account may be involved."""
+    if c.get("account"):
+        return f"帳號「{c['account']}」"
+    return "最早的帳號（當時沒有取名）" if project.config.account else ""
+
+
 def write_batch(project: Project, work: list[dict], credits: float, names: bool = False) -> Path:
     tool = HANDOFF[current_tool(project)].tool
     account = f"（帳號：{project.config.account}）" if project.config.account else ""
@@ -255,11 +267,12 @@ def write_batch(project: Project, work: list[dict], credits: float, names: bool 
             section = c["type"]
             lines += [{"image": f"## A. 定裝圖與場景圖（{tool} 生圖）",
                        "video": "## B. 鏡頭",
-                       "upscale": "## C. 升級 1080p（選定的鏡頭，10 秒內免費，只能在原本的 Google Flow 帳號做）"}[section], ""]
+                       "upscale": "## C. 升級 1080p（選定的鏡頭，10 秒內免費，只能在原本的 Google Flow 帳號做；"
+                                  "不是目前登入的帳號就先跳過，不用照順序，程式會看畫面對應）"}[section], ""]
         s = c["settings"]
         if c["type"] == "upscale":
             lines += [f"### {i}. {c['card']}", "",
-                      f"- 在 Flow{'帳號「' + c['account'] + '」' if c.get('account') else ''}找到這個鏡頭（prompt 開頭：「{c['prompt'][:60]}…」）",
+                      f"- 在 Flow {account_label(project, c)}找到這個鏡頭（prompt 開頭：「{c['prompt'][:60]}…」）",
                       f"- Upscale → {s['resolution']}（0 點），下載", ""]
             continue
         head = (f"- {s['mode']} · {s['aspect_ratio']} · {s['duration_seconds']} 秒 · {s['resolution']}"
@@ -296,6 +309,7 @@ AGENT_PROMPT = """# 給瀏覽器 agent 的 Flow 操作說明
 6. 畫面明顯壞掉（多手指、臉跑掉、有字或浮水印）也照樣下載，審片由 drama-forge 和使用者決定。
 
 每張升級卡（C 段）：在專案裡找到 prompt 開頭相符的鏡頭 → Upscale → 1080p → 下載。10 秒內的鏡頭升級不扣點。
+卡上寫的帳號不是目前登入的帳號時，跳過那一張，最後回報使用者要換到哪個帳號做。
 
 全部做完（或停下）時，回報：做了哪幾張、剩哪幾張、目前剩多少額度（Flow 右上角設定可看）。
 不要刪除 Flow 專案裡的任何生成紀錄，那是比賽要的「AI 生成」證據。
@@ -374,6 +388,34 @@ def _epoch(ts: str) -> float:
     return time.mktime(time.strptime(ts, "%Y-%m-%d %H:%M:%S"))
 
 
+class _Originals:
+    """Finds the upscale card a download belongs to by its picture. Order says nothing here: the cards of
+    another account are left out, and most shots are about equally long."""
+    SAME, CLEAR = 12.0, 1.5  # at most this unlike the original; any other one at least this much more unlike
+
+    def __init__(self, project: Project):
+        self.project = project
+        self.cards = [c for c in load_cards(project) if c["type"] == "upscale" and project.resolve(c["source"]).exists()]
+        self.looks: dict[str, bytes] = {}
+
+    def find(self, f: Path) -> tuple[dict | None, str | None]:
+        """(card, None), or (None, why it can't be told); (None, None) for a clip that isn't an upscale."""
+        info = summary(f)
+        if min(info["width"], info["height"]) < 1000:
+            return None, None
+        look = fingerprint(f)
+        for c in self.cards:
+            if c["source"] not in self.looks:
+                self.looks[c["source"]] = fingerprint(self.project.resolve(c["source"]))
+        near = sorted((unlike(look, self.looks[c["source"]]), i) for i, c in enumerate(self.cards))
+        if near[0][0] > self.SAME:
+            return None, "is in 1080p but doesn't look like any clip that was to be upscaled"
+        if len(near) > 1 and near[1][0] - near[0][0] < self.CLEAR:
+            two = [self.cards[i]["card"] for _, i in near[:2]]
+            return None, f"could be {two[0]} or {two[1]}, which look almost the same"
+        return self.cards[near[0][1]], None
+
+
 def ingest(project: Project, src_dir: Path, *, dry_run: bool = False,
            tolerance: float = 1.6) -> IngestResult:
     if not src_dir.is_dir():
@@ -381,6 +423,8 @@ def ingest(project: Project, src_dir: Path, *, dry_run: bool = False,
     res = IngestResult()
     cards = open_cards(load_cards(project))
     if not cards:
+        if not dry_run:
+            apply_upscales(project)  # put in the inbox by hand
         return res
     seen_file = project.p("handoff", "ingested.json")
     seen = json.loads(seen_file.read_text(encoding="utf-8")) if seen_file.exists() else {}
@@ -410,16 +454,32 @@ def ingest(project: Project, src_dir: Path, *, dry_run: bool = False,
             files.remove(f)
     # 2) download order, type and length must agree
     extra = [c["card"] for c in left if c["type"] == "video" and not c["_needed"]]
-    if not extra and current_tool(project) == "gemini-app" and len(left) > 1:  # see needs_names
-        extra = [c["card"] for c in left if c["type"] == "video"]
+    in_app = [c["card"] for c in left if c["type"] != "upscale"] if current_tool(project) == "gemini-app" else []
+    if not extra and len(in_app) > 1:  # see needs_names
+        extra = in_app
+    originals = _Originals(project)
     for f in files:
         is_img = kinds[f][0] == "image"
-        if extra and not is_img:  # was it made before or after that shot got its take elsewhere?
+        if not is_img and originals.cards:  # an upscale shows the clip it was made from: no need to count
+            try:
+                c, why = originals.find(f)
+            except MediaError:
+                res.skipped.append(f.name)
+                continue
+            if c is not None:
+                if (here := next((x for x in left if x["card"] == c["card"]), None)) is not None:
+                    place(f, here)
+                else:
+                    res.skipped.append(f.name)  # has its 1080p already
+                continue
+            if why and any(x["type"] == "upscale" for x in left):
+                res.stopped = f"{f.name} {why}. Put the card name in the file name or move the file away, then ingest again."
+                break
+        if extra and (not is_img or in_app):  # was it made before or after that shot got its take elsewhere?
             res.stopped = (f"can't tell by download order which card {f.name} belongs to: {', '.join(extra[:4])} "
                            "may or may not have been made. Put the card name in each file name, then ingest again.")
             break
-        want = "image" if is_img else ("video", "upscale")
-        c = next((c for c in left if c["type"] in want and c["_needed"]), None)
+        c = next((c for c in left if c["type"] == kinds[f][0] and c["_needed"]), None)
         if c is None:
             res.skipped.append(f.name)
             continue
@@ -478,6 +538,13 @@ def make_upscale_cards(project: Project, episodes: list[int]) -> list[str]:
                 f"to {target_res} (0 credits up to 10 s) and download it."])
             made.append(name)
     return made
+
+
+def upscaled(project: Project, take: str) -> str:
+    """The 1080p copy of a take when there is one, else the take itself."""
+    old = Path(take)
+    copy = old.with_name(f"{old.stem}_{project.config.flow_upscale}{old.suffix}").as_posix()
+    return copy if project.config.flow_upscale and project.resolve(copy).exists() else take
 
 
 def apply_upscales(project: Project) -> list[str]:

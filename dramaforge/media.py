@@ -64,6 +64,21 @@ def extract_frame(src: Path, t: float, dst: Path) -> Path:
     return dst
 
 
+def fingerprint(src: Path) -> bytes:
+    """Tiny frames, two a second for the first five: enough to tell which clip this is, at any resolution."""
+    proc = subprocess.run(["ffmpeg", "-v", "error", "-i", str(src), "-an", "-vf", "fps=2,scale=36:64,format=rgb24",
+                           "-frames:v", "10", "-f", "rawvideo", "-"], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if proc.returncode or not proc.stdout:
+        raise MediaError(f"can't read {src.name}: {proc.stderr.decode('utf-8', 'replace')[-300:]}")
+    return proc.stdout
+
+
+def unlike(a: bytes, b: bytes) -> float:
+    """Mean difference of two fingerprints, 0 (the same picture) to 255."""
+    n = min(len(a), len(b))
+    return sum(abs(x - y) for x, y in zip(a[:n], b[:n])) / n
+
+
 def analyze(src: Path, start: float = 0.0, duration: float | None = None) -> dict:
     """One decode pass: black stretches, frozen stretches, hard cuts inside the clip.
 

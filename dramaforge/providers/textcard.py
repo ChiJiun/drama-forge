@@ -27,8 +27,8 @@ NOTE = re.compile(r"^TEXT\s+(\S+)\s+\[([^/\]]*)/?([^\]]*)\]\s*(.+)$", re.M)
 BREAK_AFTER = "，。！？；、：…"
 _HAN, _UNIT = "〇零一二兩三四五六七八九十百千萬", "[年月日號歲點時分秒元樓個天週次位張份折集班]"
 WORD = re.compile(  # what a line break may not cut
-    rf"(?:(?:民國|西元)?(?:(?:[0-9０-９][0-9０-９.,:]*|[{_HAN}]+) ?{_UNIT} ?){{1,4}}半?"  # a whole date, time or amount
-    rf"|[!-~]+{_UNIT}?|[０-９]+(?:[－．：，][０-９]+)*{_UNIT}?|[{_HAN}]+|[^!-~]) ?[{BREAK_AFTER}」』）]*")
+    rf"[「『（《〈【〔“]*(?:(?:民國|西元)?(?:(?:[0-9０-９][0-9０-９.,:]*|[{_HAN}]+) ?{_UNIT} ?){{1,4}}半?"  # a whole date, time or amount
+    rf"|[!-~]+{_UNIT}?|[０-９]+(?:[－．：，][０-９]+)*{_UNIT}?|[{_HAN}]+|[^!-~]) ?[{BREAK_AFTER}」』）》〉】〕”]*")
 
 
 def parse_note(notes: str) -> tuple[str, str, list[str]] | None:
@@ -74,7 +74,8 @@ def _fit(lines: list[str], width: int, height: int, biggest: int) -> tuple[int, 
         parts = [_wrap(ln, width / size) for ln in lines]
         if None not in parts and sum(map(len, parts)) * size * 1.5 <= height:
             return size, [row for part in parts for row in part]
-    raise ProviderError("too much writing for one text card; split it into two shots")
+    raise ProviderError("too much writing for one text card, or one long word that can't be broken (a web address?); "
+                        "split it into two shots or shorten it")
 
 
 def _esc(text: str) -> str:
@@ -143,6 +144,8 @@ def layout(carrier: str, style: str, lines: list[str]) -> _Ass:
             a.text(W // 2, top + 90 + int((i + 0.5) * size * 1.5), row, size, "2E4722", font=font, bold=font == PRINT)
         return a
 
+    if "表" in style:  # 初一:阿哲 typed with a half-width colon, but not 22:00
+        lines = [re.sub(r"(?<![0-9A-Za-z]):|:(?![0-9/])", "：", ln) for ln in lines]
     ink, a = ("5A2E1E" if font == HAND else "2E2826"), _Ass(tilt=1.6)
     pairs = [ln for ln in lines if "：" in ln] if "表" in style else []
     first = next((i for i, ln in enumerate(lines) if ln in pairs), len(lines))

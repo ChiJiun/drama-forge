@@ -39,7 +39,8 @@ from pathlib import Path
 from .assemble import assemble_episode, check_spec
 from .audio import fit_durations
 from .board import build_board
-from .flow_batch import cards_to_move, flow_status, ingest, load_cards, make_upscale_cards, move_cards, todo
+from .flow_batch import apply_upscales, cards_to_move, flow_status, ingest, load_cards, make_upscale_cards, move_cards, \
+    todo, upscaled
 from .lint import lint_episode
 from .generate import committed_cost, existing_takes, generate_episode
 from .ledger import Ledger
@@ -106,9 +107,14 @@ def cmd_providers(a):
 
 def cmd_workflow(a):
     p = Project.load(a.project)
-    if a.name or a.account is not None or a.credits is not None:
+    if a.budget is not None and a.budget < 0:
+        raise SystemExit("error: --budget is an amount in US dollars, 0 or more")
+    if a.budget is not None and not (a.name or a.account is not None or a.credits is not None):
+        p.use_workflow([p.config.video_providers[0]], budget_usd=a.budget)
+    elif a.name or a.account is not None or a.credits is not None:
         family = workflow_family(a.name) if a.name else [p.config.video_providers[0]]
-        settings = {k: v for k, v in (("account", a.account), ("flow_credits_available", a.credits)) if v is not None}
+        settings = {k: v for k, v in (("account", a.account), ("flow_credits_available", a.credits),
+                                       ("budget_usd", a.budget)) if v is not None}
         images = p.config.image_providers
         if family[0] in HANDOFF and images[0] in HANDOFF:  # pictures are made in the same app
             settings["image_providers"] = [family[0]] + [n for n in images if n != family[0]]
@@ -123,7 +129,10 @@ def cmd_workflow(a):
               + (f"; account: {p.config.account}" if p.config.account else "")
               + (f"; standby: {', '.join(names[1:])}" if names[1:] else ""))
         if any(prov.caps.usd_per_second.values()) and p.config.budget_usd is None:
-            print("  paid per second and budget_usd is not set: only your account balance limits spending")
+            print("  paid per second and no spending limit is set: `run` asks before it generates; "
+                  "set one with --budget <US dollars>")
+        elif any(prov.caps.usd_per_second.values()):
+            print(f"  paid per second, limit US${p.config.budget_usd:g} in all")
     for n in p.episodes():
         pins = [f"{s.id}={s.provider}" for s in p.load_episode(n).shots if s.provider]
         if pins:
@@ -196,6 +205,8 @@ def cmd_flow(a):
         print(f"{len(r.matched)} matched" + (" (dry run, nothing copied)" if a.dry_run else
                                             "; `run` files them and goes on"))
         return
+    if filed := apply_upscales(p):
+        print(f"{len(filed)} upscaled clips filed")
     if a.action == "upscale":
         made = make_upscale_cards(p, _eps(p, a.episode))
         print(f"{len(made)} upscale cards")
@@ -326,7 +337,7 @@ def cmd_select(a):
     take = next((t for t in existing_takes(p, ep.number, shot) if t.stem == a.take), None)
     if take is None:
         raise SystemExit(f"no take {a.take} for {a.shot}")
-    shot.selected_take = take.relative_to(p.root).as_posix()
+    shot.selected_take = upscaled(p, take.relative_to(p.root).as_posix())  # the same clip, only sharper
     if a.trim is not None:
         shot.trim_start = a.trim
     p.save_episode(ep)
@@ -472,7 +483,7 @@ def main(argv: list[str] | None = None) -> None:
     add("import", cmd_import).add_argument("script")
     add("validate", cmd_validate, ep=True)
     sp = add("workflow", cmd_workflow); sp.add_argument("name", nargs="?")
-    sp.add_argument("--account"); sp.add_argument("--credits", type=int)
+    sp.add_argument("--account"); sp.add_argument("--credits", type=int); sp.add_argument("--budget", type=float)
     sp = add("run", cmd_run, ep=True); sp.add_argument("--from", dest="src")
     sp = add("approve", cmd_approve, ep_required=True); sp.add_argument("--final", action="store_true")
     sp = add("review", cmd_review, ep_required=True)

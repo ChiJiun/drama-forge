@@ -17,7 +17,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .audio import paid_lines
-from .flow_batch import card_shot, cards_to_move, current_tool, flow_wanted, load_cards, needs_names, todo
+from .flow_batch import card_shot, cards_to_move, current_tool, flow_wanted, load_cards, needs_names, \
+    todo, upscaled
 from .generate import committed_cost, open_job, sent_notes
 from .ledger import Ledger
 from .lint import lint_episode
@@ -93,7 +94,7 @@ def _gen_step(project: Project, n: int, shots: list) -> Step:
     a person looks at it before more money goes in."""
     rows = [r for r in Ledger(project.root).entries() if r.get("kind") in {"video", "video-error"}]
     choices = {s.id: choose(project, n, s, project.config.draft_resolution) for s in shots}
-    account = rows and (rows[-1].get("extra") or {}).get("account")
+    account = rows and (rows[-1].get("extra") or {}).get("account") is True  # in a Flow row it is the account's name
     held: dict[str, str] = {}
     for s in shots:
         c = choices[s.id]
@@ -102,7 +103,7 @@ def _gen_step(project: Project, n: int, shots: list) -> Step:
         elif c.paid and account and rows[-1]["tool"] == c.provider:
             held[s.id] = f"{c.provider} stopped: {rows[-1]['extra']['error'][:200]}. Fix that, then run"
         elif c.paid and any(r["episode"] == n and r["shot"] == s.id and r["tool"] == c.provider
-                            and (not (x := r.get("extra") or {}).get("account") or x.get("charged")) for r in rows):
+                            and ((x := r.get("extra") or {}).get("account") is not True or x.get("charged")) for r in rows):
             held[s.id] = (f"{s.id} already had a paid try with {c.provider} and has no selected take; look at "
                           "`dramaforge takes`, then `select` one, change the shot, or run this to pay for a new try")
         elif s.continue_from in held:  # it has to wait too
@@ -129,7 +130,11 @@ def _gen_step(project: Project, n: int, shots: list) -> Step:
     what += (f" with {', '.join(sorted({c.provider for c in paid}))}, paid: about US${one * conf.takes_per_shot:.2f}, "
              f"at most US${most:.2f} with automatic retries"
              + (f", plus {unknown} shots with no known price" if unknown else ""))
-    if conf.budget_usd is not None:
+    if conf.budget_usd is None:
+        return Step("human", f"{what}. No spending limit is set; ask the user for one, set it with "
+                    f"`dramaforge workflow {P} --budget <US dollars>` and run again. Without a limit only this command goes on",
+                    command)
+    else:
         left = conf.budget_usd - Ledger(P).total_cost() - committed_cost(project)
         first = choices[doable[0].id]
         if unknown or (first.est_cost or 0) > left:
@@ -164,6 +169,9 @@ def next_steps(project: Project, episode: int | None = None) -> list[Step]:
     if steps:
         return steps
 
+    if ups := [c for c in cards if c["type"] == "upscale" and c["_in_inbox"] and not c["_done"]]:
+        return [Step("run", f"file {len(ups)} upscaled clips", f"dramaforge flow {P}")]
+
     # 1) cards waiting to be made in the browser (`workflow` moves them itself; this is for a hand-edited project.json)
     for n, ids in sorted(cards_to_move(project).items()):
         return [Step("run", f"ep{n:02d}: rewrite {len(ids)} open cards for {project.config.video_providers[0]}",
@@ -177,8 +185,10 @@ def next_steps(project: Project, episode: int | None = None) -> list[Step]:
                         + (f", account {project.config.account}" if project.config.account else "")
                         + (f" (~{credits:.0f} credits)" if credits else ""))
         if ups:
-            where = "/".join(sorted({c.get("account", "") for c in ups} - {""}))
-            jobs.append(f"upscale {len(ups)} picked clips in Google Flow" + (f", account {where}" if where else "")
+            of = {name: sum(c.get("account", "") == name for c in ups) for name in sorted({c.get("account", "") for c in ups})}
+            where = "/".join((name or "the first one, not named") + (f" ({n})" if len(of) > 1 else "") for name, n in of.items())
+            named = any(of) or project.config.account
+            jobs.append(f"upscale {len(ups)} picked clips in Google Flow" + (f", account {where}" if named else "")
                         + " (free; if you can't go back there, set flow_upscale to null in project.json)")
         steps.append(Step("browser", " and ".join(jobs) + ", from "
                           "handoff/BATCH.md following handoff/AGENT_PROMPT.md, download each result"
@@ -262,6 +272,10 @@ def next_steps(project: Project, episode: int | None = None) -> list[Step]:
         if project.config.flow_upscale:
             need = []
             for s in ep.shots:
+                if (better := upscaled(project, s.selected_take)) != s.selected_take:  # picked again after its upscale
+                    steps.append(Step("run", f"ep{n:02d}: use the 1080p copy of {s.id}",
+                                      f"dramaforge select {P} -e {n} {s.id} {Path(better).stem}"))
+                    return steps
                 side = project.resolve(s.selected_take).with_suffix(".json")
                 meta = json.loads(side.read_text(encoding="utf-8")) if side.exists() else {}
                 if meta.get("provider") == "flow" and not meta.get("upscaled_from") \
@@ -275,6 +289,13 @@ def next_steps(project: Project, episode: int | None = None) -> list[Step]:
         newest = max((project.resolve(s.selected_take).stat().st_mtime for s in ep.shots), default=0)
         newest = max(newest, project.episode_path(n).stat().st_mtime)
         if not out.exists() or out.stat().st_mtime < newest:
+            if project.config.video_providers[0] != "mock" and set(project.config.tts_providers) <= {"mock"} \
+                    and any(ln.mode == "vo" for s in ep.shots for ln in s.lines):
+                steps.append(Step("human", f"ep{n:02d}: voice-over lines, but no voice service is set, so they would be a test sound; "
+                                  "let the user pick a service (tts_providers and each character's voice), or change those lines"
+                                  " to mode \"native\" and regenerate. For a rough cut with the test sound run",
+                                  f"dramaforge build {P} -e {n}"))
+                return steps
             steps.append(_voice_step(project, ep, f"ep{n:02d}: assemble, subtitle and check the episode",
                                      f"dramaforge build {P} -e {n}"))
             return steps

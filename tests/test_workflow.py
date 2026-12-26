@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -13,14 +14,14 @@ from dramaforge.cli import main
 from dramaforge.flow_batch import load_cards, todo
 from dramaforge.generate import generate_episode, review_take
 from dramaforge.ledger import Ledger
-from dramaforge.media import run, summary
+from dramaforge.media import fingerprint, run, summary, unlike
 from dramaforge.next_step import next_steps
 from dramaforge.project import Project
 from dramaforge.providers.base import ProviderError, VideoRequest
 from dramaforge.providers.gemini import GeminiImage, GeminiTTS
 from dramaforge.providers.mock import MockVideo
 from dramaforge.providers.textcard import TextCardVideo, _fit, _wrap, layout, parse_note
-from dramaforge.review import failed_looks
+from dramaforge.review import failed_looks, not_looked_at
 from dramaforge.schema import Line, to_json, validate_episode
 
 POC = Path(__file__).resolve().parents[1] / "examples" / "poc"
@@ -253,6 +254,142 @@ class WorkflowTest(unittest.TestCase):
         self.settings(flow_upscale=None)
         self.assertEqual(todo(load_cards(self.p)), [])
         self.assertRegex(next_steps(self.p)[0].what, "generate 1 shots")
+
+    def clips(self, folder, **colors):
+        """Downloads without a card name, in this order: another moving picture for each."""
+        folder.mkdir(exist_ok=True)
+        for i, (name, (color, size)) in enumerate(colors.items()):
+            f = folder / f"flow ({i}).mp4"
+            run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i",
+                 f"testsrc2=s={size}:r=24:d=5,colorchannelmixer={color}", "-pix_fmt", "yuv420p", str(f)])
+            os.utime(f, (time.time() + 10 * i, time.time() + 10 * i))
+
+    RED, GREEN, BLUE = "rr=1:gg=.2:bb=.2", "rr=.2:gg=1:bb=.2", "rr=.2:gg=.2:bb=1"
+
+    def test_upscales_find_their_clip_when_only_one_account_is_done(self):
+        self.keep("P01", "P02", "P03")
+        for s in self.ep.shots:  # all the same length: only the picture can tell them apart
+            s.duration = 5
+        self.p.save_episode(self.ep)
+        self.pictures()
+        self.settings(visual_review=False)
+        self.cli("run")
+        self.clips(self.tmp / "a", P01=(self.RED, "360x640"), P02=(self.GREEN, "360x640"))
+        self.cli("run", "--from", str(self.tmp / "a"))
+        self.cli("workflow", "--account", "帳號B")
+        self.clips(self.tmp / "b", P03=(self.BLUE, "360x640"))
+        self.cli("run", "--from", str(self.tmp / "b"))
+        self.assertIn("帳號B (1)", next_steps(self.p)[0].what)
+        self.assertIn("not named (2)", next_steps(self.p)[0].what)
+        self.assertIn("最早的帳號", self.p.p("handoff", "BATCH.md").read_text(encoding="utf-8"))
+        self.clips(self.tmp / "c", P03=(self.BLUE, "1080x1920"))  # only the one of the account now logged in
+        self.cli("run", "--from", str(self.tmp / "c"))
+        self.assertEqual([Path(s.selected_take).stem for s in self.ep.shots], ["t01", "t01", "t01_1080p"])
+        self.clips(self.tmp / "d", P02=(self.GREEN, "1080x1920"), P01=(self.RED, "1080x1920"))  # any order
+        self.cli("flow", "ingest", "--from", str(self.tmp / "d"))
+        for s, color in zip(self.ep.shots, (self.RED, self.GREEN, self.BLUE)):
+            self.clips(self.tmp / "e", X=(color, "360x640"))
+            self.assertLess(unlike(fingerprint(self.p.resolve(s.selected_take)), fingerprint(self.tmp / "e" / "flow (0).mp4")), 12)
+
+    def test_trimming_an_upscaled_take_keeps_the_upscale(self):
+        self.keep("P01")
+        self.pictures()
+        self.settings(visual_review=False, confirm_final=False)
+        self.cli("run")
+        self.download("ep01_P01_t01")
+        self.cli("run")
+        shutil.copy(self.p.resolve(self.ep.shots[0].selected_take), self.p.p("handoff", "inbox", "up_ep01_P01_t01.mp4"))
+        self.cli("run")  # put there by hand
+        self.assertTrue(self.ep.shots[0].selected_take.endswith("t01_1080p.mp4"))
+        self.cli("select", "-e", "1", "P01", "t01", "--trim", "0.5")
+        self.assertTrue(self.ep.shots[0].selected_take.endswith("t01_1080p.mp4"))
+        self.ep.shots[0].selected_take = "takes/ep01/P01/t01.mp4"  # by hand in the shot list
+        self.p.save_episode(self.ep)
+        out = self.cli("run")
+        self.assertNotIn("just run", out)
+        self.assertEqual((self.ep.shots[0].selected_take, self.ep.shots[0].trim_start), ("takes/ep01/P01/t01_1080p.mp4", 0.5))
+
+    def test_gemini_app_pictures_need_names_too(self):
+        self.settings(video_providers=["gemini-app"], image_providers=["gemini-app"])
+        self.cli("run")
+        folder = self.tmp / "g"
+        folder.mkdir()
+        run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=red:s=180x320:d=1", "-frames:v", "1",
+             str(folder / "download.png")])
+        self.assertIn("STOPPED", self.cli("flow", "ingest", "--from", str(folder)))
+
+    def test_a_named_account_is_not_an_account_error(self):
+        self.keep("P01")
+        self.pictures()
+        self.settings(account="帳號B", prices={"flow:360p": 0.01, "flow:720p": 0.01}, budget_usd=5)
+        Ledger(self.root).record(kind="video", episode=1, shot="P01", tool="flow", model="m", prompt="", refs=[],
+                                 output=None, extra={"account": "帳號B"})
+        self.assertIn("already had a paid try", next_steps(self.p)[0].what)
+
+    def test_no_voice_service_stops_before_the_cut(self):
+        self.keep("P01")
+        self.ep.shots[0].lines = [Line("narrator", "那天晚上", mode="vo")]
+        self.p.save_episode(self.ep)
+        self.pictures()
+        self.settings(visual_review=False, flow_upscale=None, confirm_final=False, tts_providers=["mock"])
+        self.cli("run")
+        self.download("ep01_P01_t01")
+        self.assertIn("no voice service", self.cli("run"))
+        self.cli("build", "-e", "1")  # a rough cut, on purpose
+        self.assertEqual(next_steps(self.p), [])
+
+    def test_line_breaks_keep_brackets_and_typed_colons_make_a_table(self):
+        for text in ("店長說「快跑」然後就消失了再也沒有回來", "看《大夜班守則》第三條和第四條", "簽名並交給「店長」本人"):
+            for most in (5, 6, 7, 8, 9):
+                for row in _wrap(text, most) or []:
+                    self.assertNotIn(row[-1], "「『（《", (text, most))
+                    self.assertNotIn(row[0], "」』）》", (text, most))
+        typed, right = (layout("紙張", "印刷表格", ["班表", f"初一{c}阿哲", f"初二{c}店長 22:00"]).rows for c in ":：")
+        self.assertEqual(typed, right)
+
+    def test_paid_generation_asks_for_a_limit_first(self):
+        self.keep("P01", "P02")
+        self.pictures()
+        self.settings(budget_usd=None)
+        with mock.patch.dict(os.environ, {"FAL_KEY": "x"}):
+            self.assertIn("no spending limit", self.cli("workflow", "seedance"))
+            with mock.patch("dramaforge.cli.generate_episode") as gen:
+                self.assertIn("ask the user", self.cli("run"))
+            gen.assert_not_called()
+            self.assertIn("limit US$20", self.cli("workflow", "--budget", "20"))
+            self.assertEqual((self.p.config.budget_usd, self.p.config.video_providers[0]), (20.0, "seedance-fal"))
+            self.assertEqual(next_steps(self.p)[0].kind, "run")
+
+    def test_a_shot_that_goes_on_from_a_new_take_is_looked_at_again(self):
+        self.keep("P04", "P05")
+        self.pictures()
+        self.cli("run")
+        for take, card in (("t01", "ep01_P04_t01"), ("t01", "ep01_P05_t01")):
+            self.download(card)
+            self.cli("run")
+        self.cli("review", "-e", "1", "P04", "pass")
+        self.cli("review", "-e", "1", "P05", "pass")
+        self.assertEqual(not_looked_at(self.p, self.ep), [])
+        shutil.copy(self.p.resolve("takes/ep01/P04/t01.mp4"), self.p.resolve("takes/ep01/P04/t02.mp4"))
+        self.cli("select", "-e", "1", "P04", "t02")
+        self.assertEqual(not_looked_at(self.p, self.ep), ["P04", "P05"])
+
+    def test_a_card_with_an_old_first_frame_is_written_again(self):
+        self.keep("P04", "P05")
+        self.pictures()
+        self.cli("run")
+        self.download("ep01_P04_t01")
+        self.cli("run")
+        self.assertEqual([c["card"] for c in todo(load_cards(self.p))], ["ep01_P05_t01"])
+        self.cli("review", "-e", "1", "P04", "fail", "--note", "臉")
+        self.assertEqual(todo(load_cards(self.p)), [])  # waits for the new P04
+        self.cli("run")
+        self.assertEqual([c["card"] for c in todo(load_cards(self.p))], ["ep01_P04_t02"])
+        self.download("ep01_P04_t02")
+        self.cli("run")
+        (card,) = todo(load_cards(self.p))
+        self.assertEqual(card["card"], "ep01_P05_t01")
+        self.assertIn("P04_t02", "".join(f["path"] for f in card["files"]))
 
     def test_move_waits_for_the_shot_to_go_on_from(self):
         self.keep("P04", "P05")

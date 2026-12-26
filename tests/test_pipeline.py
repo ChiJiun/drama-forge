@@ -172,6 +172,11 @@ class PipelineTest(unittest.TestCase):
         self.assertTrue(all(s.selected_take for s in ep.shots))
         self.assertEqual(len(make_upscale_cards(self.p, [1])), 3)
         fake_downloads("upscaled_", "1080x1920")
+        r = ingest(self.p, dl)  # these three clips are the same test picture: nobody can tell which is which
+        self.assertEqual(r.matched, [])
+        self.assertIn("look almost the same", r.stopped)
+        for c, f in zip(todo(load_cards(self.p)), sorted(dl.glob("upscaled_*"))):
+            f.rename(dl / f"{c['card']}.mp4")
         ingest(self.p, dl)
         ep = self.p.load_episode(1)
         self.assertTrue(ep.shots[0].selected_take.endswith("t01_1080p.mp4"))

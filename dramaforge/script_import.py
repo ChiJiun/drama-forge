@@ -363,7 +363,7 @@ def parse_script(text: str) -> tuple[ProjectConfig, Bible, list[Episode], list[s
                     try:
                         layout(*(parse_note(s.notes) or ("", "", ["？"])))  # no line at all is reported by _shot
                     except ProviderError as e:
-                        bad.append(f"{where} {s.id}：文字太多，一張放不下，請拆成兩鏡（{e}）")
+                        bad.append(f"{where} {s.id}：文字太多，或有一串字太長（例如網址），一張放不下。請拆成兩鏡或縮短（{e}）")
             if mute := [f"{s.id}「{s.sfx}」" for s in ep.shots if s.kind == "still" and s.sfx]:
                 notes.append(f"{where}：文字鏡頭沒有聲音，{'、'.join(mute)}要改放前後的鏡頭，或剪輯時另外加")
         if any(ln.mode == "vo" for s in ep.shots for ln in s.lines):

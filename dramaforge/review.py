@@ -13,6 +13,7 @@ import tempfile
 import time
 from pathlib import Path
 
+from .generate import _continuity_path
 from .media import extract_frame, run
 from .project import Project
 from .prompts import build_request
@@ -31,9 +32,13 @@ def _look_file(project: Project, n: int, shot: Shot) -> Path:
 
 
 def _wanted(project: Project, n: int, shot: Shot) -> str:
-    """Changes when the shot, its characters or its location are described differently."""
-    req = build_request(project, n, shot, project.config.draft_resolution)
-    return hashlib.sha256(req.prompt.encode("utf-8")).hexdigest()[:16]
+    """Changes when the shot, its characters or its location are described differently, or the shot
+    it goes on from has another take."""
+    text = build_request(project, n, shot, project.config.draft_resolution).prompt
+    if shot.continue_from and (cont := _continuity_path(project, project.load_episode(n), shot)):
+        prev = cont[1]  # the shot before was picked again: do the two still join up?
+        text += f"|{prev.id} {Path(prev.selected_take).stem.split('_')[0]}"
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
 
 
 def not_looked_at(project: Project, ep: Episode) -> list[str]:
