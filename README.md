@@ -1,5 +1,7 @@
 # drama-forge
 
+> **只負責寫劇本？** 只要讀下面的「[編劇看這裡](#編劇看這裡)」，其他都可以跳過。
+
 模仿 [Flova](https://flova.ai/docs/en/How_Flova_Works) 的 agent 式 AI 短劇製作流程，
 為「金魚AI短劇大獎賽」的直式短劇（9:16、1080×1920、24 fps、燒錄繁中字幕、每集 81–99 秒）設計。
 
@@ -14,6 +16,24 @@
 - 預算上限：`project.json` 的 `budget_usd` 會在下一次生成會超過時直接停下，不會多花。
 - 每次生成都寫進 `log/ledger.jsonl` 與 `log/prompt_log.csv`（含 sha256、估計費用、是否採用），
   比賽要求交過程檔時直接 `archive`。
+
+## 編劇看這裡
+
+你只要寫故事、角色和台詞。秒數、鏡位、分鏡和生成都由製作處理，不用安裝程式，也不用下載這個專案。
+
+**只要用到兩個檔案：**
+
+1. [templates/script-writer.md](templates/script-writer.md)：劇本格式。開頭的「寫之前先看」是比賽限制，最後有範例。
+2. [templates/writer-claude-prompt.md](templates/writer-claude-prompt.md)：貼給 Claude 的提示詞。
+
+**怎麼做：**
+
+1. 開一個新的 Claude 對話，附上 `script-writer.md`，貼上提示詞。
+2. 回答 Claude 的問題。腦中有畫面就講出來；沒寫到的地方，製作會自己決定。
+3. 把 Claude 整理好的劇本和參考圖交給製作。已經有寫好的劇本，也可以直接交原稿。
+4. 生成影片前，製作會給你看定裝圖、場景圖和分鏡頁。人物、場景或劇情不對，請在這時候說，改起來最省。
+
+會用 Claude Code 的話，也可以下載整個專案，在資料夾裡說「用 short-drama-write 幫我寫劇本」。寫出來的格式一樣，還能用 `short-drama-review` 先審一次。
 
 ## 整體流程與分工
 
@@ -36,7 +56,7 @@
 
 ## 怎麼開始
 
-**編劇**：不用裝任何東西。開一個 Claude 對話，附上 `templates/script-writer.md`，貼上 `templates/writer-claude-prompt.md` 裡的提示詞，回答問題後把劇本交給製作。
+**編劇**：見最上面的「[編劇看這裡](#編劇看這裡)」。
 
 **製作**：在這個資料夾開 Claude Code，把劇本給它，例如：
 
