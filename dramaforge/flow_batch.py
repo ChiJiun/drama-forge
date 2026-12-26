@@ -251,6 +251,13 @@ def account_label(project: Project, c: dict) -> str:
     return "最早的帳號（當時沒有取名）" if project.config.account else ""
 
 
+def _action(prompt: str) -> str:
+    """The part of a prompt that tells one shot from another; the start is the same style text for all."""
+    text = prompt.partition("Action: ")[2] or prompt
+    line = text.splitlines()[0] if text else ""
+    return line if len(line) <= 90 else line[:90] + "…"
+
+
 def write_batch(project: Project, work: list[dict], credits: float, names: bool = False) -> Path:
     tool = HANDOFF[current_tool(project)].tool
     account = f"（帳號：{project.config.account}）" if project.config.account else ""
@@ -272,7 +279,8 @@ def write_batch(project: Project, work: list[dict], credits: float, names: bool 
         s = c["settings"]
         if c["type"] == "upscale":
             lines += [f"### {i}. {c['card']}", "",
-                      f"- 在 Flow {account_label(project, c)}找到這個鏡頭（prompt 開頭：「{c['prompt'][:60]}…」）",
+                      f"- 在 Flow {account_label(project, c)}找到這個鏡頭：prompt 裡有「{_action(c['prompt'])}」；"
+                      f"同一鏡做過好幾次時，是第 {int(c['card'].rsplit('_t', 1)[1])} 次做的那一支",
                       f"- Upscale → {s['resolution']}（0 點），下載", ""]
             continue
         head = (f"- {s['mode']} · {s['aspect_ratio']} · {s['duration_seconds']} 秒 · {s['resolution']}"
@@ -308,7 +316,7 @@ AGENT_PROMPT = """# 給瀏覽器 agent 的 Flow 操作說明
 5. 一次只生成一支；生成完直接下載，接著做下一張。要不要改檔名，看 BATCH.md 最上面的說明。
 6. 畫面明顯壞掉（多手指、臉跑掉、有字或浮水印）也照樣下載，審片由 drama-forge 和使用者決定。
 
-每張升級卡（C 段）：在專案裡找到 prompt 開頭相符的鏡頭 → Upscale → 1080p → 下載。10 秒內的鏡頭升級不扣點。
+每張升級卡（C 段）：在專案裡找到 prompt 有卡上那段動作的鏡頭 → Upscale → 1080p → 下載。10 秒內的鏡頭升級不扣點。
 卡上寫的帳號不是目前登入的帳號時，跳過那一張，最後回報使用者要換到哪個帳號做。
 
 全部做完（或停下）時，回報：做了哪幾張、剩哪幾張、目前剩多少額度（Flow 右上角設定可看）。
@@ -340,7 +348,7 @@ GEMINI_PROMPT = """# 給瀏覽器 agent 的 Gemini App 操作說明
 
 
 UPSCALE_IN_FLOW = """
-升級卡（C 段）不在 Gemini 做：到 Google Flow（labs.google/flow）卡上寫的帳號，找到 prompt 開頭相符的鏡頭
+升級卡（C 段）不在 Gemini 做：到 Google Flow（labs.google/flow）卡上寫的帳號，找到 prompt 有卡上那段動作的鏡頭
 → Upscale → 1080p → 下載，檔名改成卡片名稱。10 秒內的鏡頭升級不扣點。那個帳號沒有登入就跳過，回報使用者。
 """
 
@@ -401,6 +409,8 @@ class _Originals:
     def find(self, f: Path) -> tuple[dict | None, str | None]:
         """(card, None), or (None, why it can't be told); (None, None) for a clip that isn't an upscale."""
         info = summary(f)
+        if "width" not in info:
+            raise MediaError(f"{f.name} has no picture")
         if min(info["width"], info["height"]) < 1000:
             return None, None
         look = fingerprint(f)
@@ -485,7 +495,10 @@ def ingest(project: Project, src_dir: Path, *, dry_run: bool = False,
             continue
         if not is_img:
             try:
-                dur = summary(f)["duration"]
+                info = summary(f)
+                if "width" not in info:
+                    raise MediaError(f"{f.name} has no picture")
+                dur = info["duration"]
             except MediaError:
                 res.skipped.append(f.name)
                 continue

@@ -5,6 +5,7 @@ Traditional Chinese subtitles burned into the picture.
 """
 from __future__ import annotations
 
+import os
 import subprocess
 from pathlib import Path
 
@@ -76,6 +77,12 @@ def build_vo_track(cues, total: float, dst: Path) -> Path:
     return dst
 
 
+def held_seconds(project: Project, shot) -> float:
+    """How long the last frame has to stand still because the clip is too short for its shot (0: not at all)."""
+    short = shot.trim_start + shot.duration - summary(project.resolve(shot.selected_take))["duration"]
+    return short if short > 0.15 else 0.0
+
+
 def assemble_episode(project: Project, ep: Episode, *, fontsdir: str | None = None,
                      log=print) -> Path:
     require_ffmpeg()
@@ -89,6 +96,8 @@ def assemble_episode(project: Project, ep: Episode, *, fontsdir: str | None = No
     clips = []
     for s in ep.shots:
         src = project.resolve(s.selected_take)
+        if held := held_seconds(project, s):
+            log(f"  {s.id}: the clip ends {held:.1f}s before the shot does; the last frame is held")
         clips.append(normalize_clip(src, bdir / f"{s.id}", start=s.trim_start, duration=s.duration,
                                     spec=spec, keep_audio=s.keep_native_audio))
     # 2) concat (all intermediates share codec params)
@@ -129,8 +138,9 @@ def assemble_episode(project: Project, ep: Episode, *, fontsdir: str | None = No
     cmd += ["-filter_complex", ";".join(fc), "-map", "[v]", "-map", "[a]",
             "-c:v", spec.video_codec, "-preset", spec.preset, "-crf", str(spec.crf), "-pix_fmt", "yuv420p",
             "-profile:v", "high", "-r", str(spec.fps), "-c:a", "aac", "-b:a", spec.audio_bitrate,
-            "-ar", "48000", "-movflags", "+faststart", "-t", f"{total:.3f}", str(out)]
+            "-ar", "48000", "-movflags", "+faststart", "-t", f"{total:.3f}", "final.mp4"]
     _run(cmd, cwd=bdir)
+    os.replace(bdir / "final.mp4", out)  # only a finished file counts as built
 
     # 5) mark the takes that made the cut in the process log
     Ledger(project.root).mark_selected(

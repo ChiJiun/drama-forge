@@ -36,7 +36,7 @@ import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from .assemble import assemble_episode, check_spec
+from .assemble import assemble_episode, check_spec, held_seconds
 from .audio import fit_durations
 from .board import build_board
 from .flow_batch import apply_upscales, cards_to_move, flow_status, ingest, load_cards, make_upscale_cards, move_cards, \
@@ -256,14 +256,17 @@ def cmd_plan(a):
 def cmd_refs(a):
     p = Project.load(a.project)
     ledger = Ledger(p.root)
-    prov = next((image_provider(n, p.root) for n in p.config.image_providers
-                 if image_provider(n, p.root).available()), None)
-    if prov is None:
+    first = next((image_provider(n, p.root) for n in p.config.image_providers
+                  if image_provider(n, p.root).available()), None)
+    if first is None:
         raise ProviderError("no image provider available")
     waiting = 0
+    here = {c["card"]: c["provider"] for c in load_cards(p) if c["type"] == "image" and c["_in_inbox"] and not c["_done"]}
 
     def make(prompt, out, aspect="9:16"):
         nonlocal waiting
+        made_with = here.get(f"img_{out.stem}")  # already downloaded: file it, whichever service comes first now
+        prov = image_provider(made_with, p.root) if made_with else first
         if out.exists():  # --force: keep the old one, and out of the way, or its hand-off card counts as done
             old = p.p("refs", "old", f"{out.stem}_{time.strftime('%Y%m%d-%H%M%S')}{out.suffix}")
             old.parent.mkdir(exist_ok=True)
@@ -342,6 +345,9 @@ def cmd_select(a):
         shot.trim_start = a.trim
     p.save_episode(ep)
     print(f"{a.shot} -> {shot.selected_take} (trim {shot.trim_start}s)")
+    if held := held_seconds(p, shot):
+        print(f"  note: the clip now ends {held:.1f}s before the shot does, so the last frame is held; trim less, "
+              f"or shorten {a.shot} to {shot.duration - held:.1f}s if its lines still fit and the episode stays long enough")
 
 
 def cmd_build(a):

@@ -14,7 +14,7 @@ from dramaforge.cli import main
 from dramaforge.flow_batch import load_cards, todo
 from dramaforge.generate import generate_episode, review_take
 from dramaforge.ledger import Ledger
-from dramaforge.media import fingerprint, run, summary, unlike
+from dramaforge.media import MediaError, fingerprint, run, summary, unlike
 from dramaforge.next_step import next_steps
 from dramaforge.project import Project
 from dramaforge.providers.base import ProviderError, VideoRequest
@@ -290,6 +290,124 @@ class WorkflowTest(unittest.TestCase):
         for s, color in zip(self.ep.shots, (self.RED, self.GREEN, self.BLUE)):
             self.clips(self.tmp / "e", X=(color, "360x640"))
             self.assertLess(unlike(fingerprint(self.p.resolve(s.selected_take)), fingerprint(self.tmp / "e" / "flow (0).mp4")), 12)
+
+    def test_upscales_of_another_account_hold_up_only_their_own_cut(self):
+        self.keep("P01", "P02")
+        self.pictures()
+        self.settings(visual_review=False, confirm_final=False)
+        self.cli("gen", "-e", "1", "--shots", "P01")
+        self.download("ep01_P01_t01")
+        self.cli("gen", "-e", "1", "--shots", "P01")
+        self.cli("flow", "upscale", "-e", "1")
+        self.assertIn("Action", load_cards(self.p)[-1]["prompt"])
+        batch = self.p.p("handoff", "BATCH.md")
+        self.cli("flow")
+        self.assertIn(self.ep.shots[0].action[:20], batch.read_text(encoding="utf-8"))
+        self.cli("workflow", "--account", "帳號B")
+        step = next_steps(self.p)[0]
+        self.assertEqual((step.kind, "--shots" in step.command or "gen" in step.command), ("run", True))  # P02 goes on
+        self.cli("run")
+        self.download("ep01_P02_t01")
+        out = self.cli("run")  # all that is left: both upscales, each in its own account
+        self.assertIn("upscale 2 picked clips", out)
+        self.assertFalse(self.p.p("out", "ep01_final.mp4").exists())
+        ep2 = self.p.load_episode(1)
+        ep2.number = 2
+        for s in ep2.shots:
+            s.selected_take = None
+        self.p.save_episode(ep2)
+        self.assertIn("ep02", next_steps(self.p, 2)[0].what)
+
+    def test_filing_a_picture_never_calls_the_paid_service(self):
+        self.settings(image_providers=["gemini-image", "flow"])
+        with mock.patch("dramaforge.providers.gemini.GeminiImage.available", return_value=False):
+            self.cli("refs")
+        card = next(c for c in load_cards(self.p) if c["type"] == "image")
+        run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=red:s=180x320:d=1", "-frames:v", "1",
+             str(self.p.p("handoff", "inbox", card["card"] + ".png"))])
+        with mock.patch("dramaforge.providers.gemini.GeminiImage.available", return_value=True), \
+                mock.patch("dramaforge.providers.gemini.GeminiImage.generate") as pay:
+            out = self.cli("run")
+        pay.assert_not_called()
+        self.assertTrue(self.p.resolve(card["target"]).exists())
+        self.assertIn("[browser] generate 2 cards", out)  # the others stay with the tool their cards are for
+
+    def test_a_sound_file_among_the_downloads_is_skipped(self):
+        self.keep("P01")
+        self.pictures()
+        self.settings(visual_review=False)
+        self.cli("run")
+        folder = self.tmp / "s"
+        folder.mkdir()
+        sound = ["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "sine=d=4", "-c:a", "aac"]
+        run([*sound, str(folder / "voice.mp4")])
+        self.cli("run", "--from", str(folder))
+        self.assertIsNone(self.ep.shots[0].selected_take)
+        self.download("ep01_P01_t01")
+        self.cli("run")  # now an upscale card is open
+        run([*sound, str(folder / "voice2.mp4")])
+        self.cli("run", "--from", str(folder))
+        self.assertTrue(self.ep.shots[0].selected_take.endswith("t01.mp4"))
+
+    def test_a_cut_that_failed_is_not_a_finished_episode(self):
+        self.keep("P01")
+        self.pictures()
+        self.settings(video_providers=["mock"], visual_review=False, confirm_final=False)
+        self.cli("gen", "-e", "1")
+        from dramaforge import assemble
+        real = assemble._run
+
+        def broken(cmd, **kw):
+            if cmd[-1].endswith("final.mp4"):
+                (Path(kw.get("cwd") or ".") / cmd[-1]).write_bytes(b"half")
+                raise MediaError("no space")
+            return real(cmd, **kw)
+        with mock.patch.object(assemble, "_run", broken), self.assertRaises(MediaError):
+            assemble.assemble_episode(self.p, self.ep, log=lambda *a: None)
+        self.assertIn("assemble", next_steps(self.p)[0].what)
+        self.assertIn("nothing to do", self.cli("run"))
+
+    def test_trimming_more_than_the_clip_has_is_said(self):
+        self.keep("P01")
+        self.pictures()
+        self.settings(video_providers=["mock"], visual_review=False, confirm_final=False)
+        self.cli("gen", "-e", "1")
+        self.assertNotIn("held", self.cli("select", "-e", "1", "P01", "t01"))
+        self.assertIn("last frame is held", self.cli("select", "-e", "1", "P01", "t01", "--trim", "3"))
+        self.assertIn("last frame is held", self.cli("build", "-e", "1"))
+
+    def test_a_finished_episode_in_a_paid_draft_resolution_is_said(self):
+        self.keep("P01")
+        self.pictures()
+        self.settings(video_providers=["mock"], visual_review=False, confirm_final=True, budget_usd=9)
+        self.cli("gen", "-e", "1")
+        side = self.p.resolve(self.ep.shots[0].selected_take).with_suffix(".json")
+        meta = json.loads(side.read_text(encoding="utf-8"))
+        meta["provider"], meta["request"]["resolution"] = "seedance-fal", "480p"
+        side.write_text(json.dumps(meta), encoding="utf-8")
+        self.cli("build", "-e", "1")
+        self.settings(video_providers=["seedance-fal"], final_resolution="720p")
+        with mock.patch.dict(os.environ, {"FAL_KEY": "x"}):
+            step = next_steps(self.p)[0]
+            self.assertIn("1 shots are 480p drafts", step.what)
+            self.assertIn("--final --force --takes 1 --shots P01", step.what)
+            self.assertIn("approve", step.command)
+            meta["request"]["resolution"] = "720p"
+            side.write_text(json.dumps(meta), encoding="utf-8")
+            self.assertNotIn("drafts", next_steps(self.p)[0].what)
+
+    def test_writing_breaks_at_the_comma_and_wide_tables_stay_tables(self):
+        def words(*a):
+            return [r.split("}")[-1] for r in layout(*a).rows if "\\p1" not in r]
+        self.assertEqual(words("告示", "印刷", ["本店監視器24小時錄影中，偷竊者依法究辦"]),
+                         ["本店監視器24小時錄影中，", "偷竊者依法究辦"])
+        for cell in ("113年12月31日", "0912-345-678", "晚班 22:00-06:00"):
+            sheet = layout("紙張", "印刷表格", ["班表", f"初一：{cell}", "初二：店長"]).rows
+            self.assertGreater(sum("\\p1" in r for r in sheet), 4, cell)  # the lines of the table
+        sizes = {r.split("\\fs")[1].split("\\")[0] for r in
+                 layout("紙張", "印刷", ["1. 不要回頭", "2. 不要應門", "3. 不要說話"]).rows if "\\fs" in r}
+        self.assertEqual(len(sizes), 1)
+        words("紙張", "印刷表格", ["，甲：乙"])
 
     def test_trimming_an_upscaled_take_keeps_the_upscale(self):
         self.keep("P01")

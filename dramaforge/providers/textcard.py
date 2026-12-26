@@ -31,6 +31,9 @@ WORD = re.compile(  # what a line break may not cut
     rf"|[!-~]+{_UNIT}?|[０-９]+(?:[－．：，][０-９]+)*{_UNIT}?|[{_HAN}]+|[^!-~]) ?[{BREAK_AFTER}」』）》〉】〕”]*")
 
 
+ITEM = re.compile(r"[（(]?[0-9０-９一二三四五六七八九十]+[.．、)）]|[-‧・•●]")  # the first of a list, not a headline
+
+
 def parse_note(notes: str) -> tuple[str, str, list[str]] | None:
     """(carrier, style, lines) of the first TEXT line, or None."""
     m = NOTE.search(notes or "")
@@ -65,15 +68,34 @@ def _wrap(text: str, most: float) -> list[str] | None:
     return best[-1][1] if best[-1] else None
 
 
+def _clean(text: str, rows: list[str]) -> bool:
+    """Every break is at punctuation or a space, so no word can have been cut."""
+    at = 0
+    for row in rows[:-1]:
+        at = text.index(row, at) + len(row)
+        if row[-1] not in BREAK_AFTER + "」』）》〉】〕”" and not text[at:at + 1].isspace():
+            return False
+    return True
+
+
 def _fit(lines: list[str], width: int, height: int, biggest: int) -> tuple[int, list[str]]:
-    """(font size, lines): unbroken lines if they stay big enough, else wrapped."""
+    """(font size, lines): unbroken lines if they stay big enough, else wrapped, a bit smaller when that
+    saves cutting a phrase in two."""
     whole = min(biggest, int(width / max(map(_wide, lines))), int(height / 1.5 / len(lines)))
     if whole >= 64:
         return whole, lines
+    fallback = None
     for size in range(biggest, 35, -4):
+        if fallback and size < 60:
+            break
         parts = [_wrap(ln, width / size) for ln in lines]
         if None not in parts and sum(map(len, parts)) * size * 1.5 <= height:
-            return size, [row for part in parts for row in part]
+            made = size, [row for part in parts for row in part]
+            if all(map(_clean, lines, parts)):
+                return made
+            fallback = fallback or made
+    if fallback:
+        return fallback
     raise ProviderError("too much writing for one text card, or one long word that can't be broken (a web address?); "
                         "split it into two shots or shorten it")
 
@@ -152,22 +174,22 @@ def layout(carrier: str, style: str, lines: list[str]) -> _Ass:
     heads, feet = lines[:first], lines[first + len(pairs):]
     if lines[first:first + len(pairs)] != pairs:  # something between the rows: keep the order, as plain lines
         pairs = []
-    if len(pairs) == 1 and not heads and "，" in pairs[0].split("：")[0]:  # 標題，左欄：右欄
+    if len(pairs) == 1 and not heads and pairs[0].split("：")[0].find("，") > 0:  # 標題，左欄：右欄
         head, pairs[0] = pairs[0].split("，", 1)
         heads = [head]
     cells = [[c.strip() for c in ln.split("：", 1)] for ln in pairs]
     title, head_rows = _fit(heads, 780, 330, 96) if pairs and heads else (0, [])
     small, foot_rows = _fit(feet, 780, 240, 60) if pairs and feet else (0, [])
     rest = int((len(head_rows) * title + len(foot_rows) * small) * 1.5) + 200 + 30 * bool(feet)  # all but the table
-    size = min([76, int((1500 - rest) / 1.9 / max(1, len(pairs))), *(340 // max(1, len(c)) for row in cells for c in row)])
-    if size < 40:  # doesn't fit in two columns: plain lines
+    size = min([76, int((1500 - rest) / 1.9 / max(1, len(pairs))), *(int(340 / max(1, _wide(c))) for row in cells for c in row)])
+    if size < 36:  # doesn't fit in two columns: plain lines
         pairs = []
     if pairs:
         row_h = int(size * 1.9)
         h = rest + row_h * len(pairs)
     else:
         # three lines or more under a short first one: a notice with a headline
-        head = lines[0] if font == PRINT and len(lines) >= 3 and _wide(lines[0]) <= 6 else ""
+        head = lines[0] if font == PRINT and len(lines) >= 3 and _wide(lines[0]) <= 6 and not ITEM.match(lines[0]) else ""
         big = min(170, int(740 / _wide(head))) if head else 0
         size, rows = _fit(lines[1:] if head else lines, 740, 900 - int(big * 1.6), 100 if head else 130)
         h = max(int(len(rows) * size * 1.5 + big * 1.6) + 260, 620)

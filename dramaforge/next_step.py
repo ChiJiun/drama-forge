@@ -24,7 +24,7 @@ from .ledger import Ledger
 from .lint import lint_episode
 from .project import Project
 from .providers import image_provider
-from .providers.base import env
+from .providers.base import env, resolution_lines
 from .providers.flow_handoff import HANDOFF
 from .providers.fal_seedance import job_blocked, job_stuck
 from .review import approved, failed_looks, not_looked_at, outdated_cards, refused_cards
@@ -153,6 +153,55 @@ def _voice_step(project: Project, ep, what: str, command: str) -> Step:
                 "them (budget_usd doesn't cover voices); ask the user, then run", command)
 
 
+def _draft_note(project: Project, ep) -> str:
+    """What the finished episode still shows in the cheap draft resolution of a paid service."""
+    conf = project.config
+    want = max("720p", conf.final_resolution, key=resolution_lines)
+    ids, cost, made = [], 0.0, ""
+    for s in ep.shots:
+        side = project.resolve(s.selected_take).with_suffix(".json")
+        meta = json.loads(side.read_text(encoding="utf-8")) if side.exists() else {}
+        res = (meta.get("request") or {}).get("resolution")
+        if not res:
+            continue
+        c = choose(project, ep.number, s, want)
+        if c.provider == meta.get("provider") and c.paid and resolution_lines(res) < resolution_lines(c.resolution):
+            ids.append(s.id)
+            cost, made = cost + (c.est_cost or 0), res
+    if not ids:
+        return ""
+    setting = "" if want == conf.final_resolution else f'set "final_resolution": "{want}" in project.json, then '
+    return (f"tell the user that {len(ids)} shots are {made} drafts, enlarged. For {want} instead, {setting}run "
+            f"`dramaforge gen {project.root} -e {ep.number} --final --force --takes 1 --shots {','.join(ids)}` (about US${cost:.2f} more; "
+            "these are new clips, to be looked at again). To keep the drafts: ")
+
+
+def _browser_steps(project: Project, cards: list[dict], work: list[dict]) -> list[Step]:
+    """Cards somebody has to make in the browser."""
+    P = str(project.root)
+    steps = []
+    credits = sum((c["settings"].get("credits") or 0) for c in work)
+    ups = [c for c in work if c["type"] == "upscale"]  # only possible where the clip was made
+    jobs = []
+    if len(ups) < len(work):
+        jobs.append(f"generate {len(work) - len(ups)} cards in {HANDOFF[current_tool(project)].tool}"
+                    + (f", account {project.config.account}" if project.config.account else "")
+                    + (f" (~{credits:.0f} credits)" if credits else ""))
+    if ups:
+        of = {name: sum(c.get("account", "") == name for c in ups) for name in sorted({c.get("account", "") for c in ups})}
+        where = "/".join((name or "the first one, not named") + (f" ({n})" if len(of) > 1 else "") for name, n in of.items())
+        named = any(of) or project.config.account
+        jobs.append(f"upscale {len(ups)} picked clips in Google Flow" + (f", account {where}" if named else "")
+                    + " (free; if you can't go back there, set flow_upscale to null in project.json)")
+    steps.append(Step("browser", " and ".join(jobs) + ", from "
+                      "handoff/BATCH.md following handoff/AGENT_PROMPT.md, download each result"
+                      + (" and rename it to its card name" if needs_names(project, cards) else ""),
+                      f"dramaforge flow {P}"))
+    steps.append(Step("run", "match the downloads to the cards and go on",
+                      f"dramaforge run {P} --from <download folder>"))
+    return steps
+
+
 def next_steps(project: Project, episode: int | None = None) -> list[Step]:
     P = str(project.root)
     steps: list[Step] = []
@@ -162,9 +211,9 @@ def next_steps(project: Project, episode: int | None = None) -> list[Step]:
              and (c["type"] == "video" or flow_wanted(project, c))]
 
     # 0) anything downloaded but not filed yet
-    images = sum(c["type"] == "image" for c in inbox)
-    if images:
-        steps.append(Step("run", f"file {images} downloaded images", f"dramaforge refs {P}"))
+    images = [Path(c["card"]).stem.removeprefix("img_").rsplit("_", 1)[0] for c in inbox if c["type"] == "image"]
+    if images:  # only those: another one could be charged for
+        steps.append(Step("run", f"file {len(images)} downloaded images", f"dramaforge refs {P} --only {','.join(images)}"))
     steps += _inbox_steps(project, [c for c in inbox if c["type"] == "video"])
     if steps:
         return steps
@@ -176,27 +225,15 @@ def next_steps(project: Project, episode: int | None = None) -> list[Step]:
     for n, ids in sorted(cards_to_move(project).items()):
         return [Step("run", f"ep{n:02d}: rewrite {len(ids)} open cards for {project.config.video_providers[0]}",
                      f"dramaforge gen {P} -e {n} --shots {','.join(ids)} --force")]
-    if work:
-        credits = sum((c["settings"].get("credits") or 0) for c in work)
-        ups = [c for c in work if c["type"] == "upscale"]  # only possible where the clip was made
-        jobs = []
-        if len(ups) < len(work):
-            jobs.append(f"generate {len(work) - len(ups)} cards in {HANDOFF[current_tool(project)].tool}"
-                        + (f", account {project.config.account}" if project.config.account else "")
-                        + (f" (~{credits:.0f} credits)" if credits else ""))
-        if ups:
-            of = {name: sum(c.get("account", "") == name for c in ups) for name in sorted({c.get("account", "") for c in ups})}
-            where = "/".join((name or "the first one, not named") + (f" ({n})" if len(of) > 1 else "") for name, n in of.items())
-            named = any(of) or project.config.account
-            jobs.append(f"upscale {len(ups)} picked clips in Google Flow" + (f", account {where}" if named else "")
-                        + " (free; if you can't go back there, set flow_upscale to null in project.json)")
-        steps.append(Step("browser", " and ".join(jobs) + ", from "
-                          "handoff/BATCH.md following handoff/AGENT_PROMPT.md, download each result"
-                          + (" and rename it to its card name" if needs_names(project, cards) else ""),
-                          f"dramaforge flow {P}"))
-        steps.append(Step("run", "match the downloads to the cards and go on",
-                          f"dramaforge run {P} --from <download folder>"))
-        return steps
+    # Upscales are free and can wait: those of another account hold up nothing but the cut of their own episode.
+    def elsewhere(c: dict) -> bool:
+        return c["type"] == "upscale" and (current_tool(project) != "flow" or c.get("account", "") != project.config.account)
+
+    if episode:
+        work = [c for c in work if c["type"] != "upscale" or c["episode"] == episode]
+    ups = [c for c in work if c["type"] == "upscale"]
+    if not all(map(elsewhere, work)):
+        return _browser_steps(project, cards, work)
 
     # 2) reference sheets
     b = project.bible
@@ -211,6 +248,7 @@ def next_steps(project: Project, episode: int | None = None) -> list[Step]:
             steps.append(Step("run", f"make {len(missing)} missing reference images", f"dramaforge refs {P}"))
         return steps
 
+    waiting: list[dict] = []
     for n in ([episode] if episode else project.episodes()):
         ep = project.load_episode(n)
         probs = validate_episode(ep, b, project.config.spec)
@@ -269,8 +307,9 @@ def next_steps(project: Project, episode: int | None = None) -> list[Step]:
                               f"{'…' if len(look) > 6 else ''}) and record pass or fail for each",
                               f"dramaforge review {P} -e {n}"))
             return steps
+        later = [c for c in ups if c["episode"] == n]
         if project.config.flow_upscale:
-            need = []
+            need, asked = [], {(c["shot"], c["source"]) for c in later}
             for s in ep.shots:
                 if (better := upscaled(project, s.selected_take)) != s.selected_take:  # picked again after its upscale
                     steps.append(Step("run", f"ep{n:02d}: use the 1080p copy of {s.id}",
@@ -279,12 +318,15 @@ def next_steps(project: Project, episode: int | None = None) -> list[Step]:
                 side = project.resolve(s.selected_take).with_suffix(".json")
                 meta = json.loads(side.read_text(encoding="utf-8")) if side.exists() else {}
                 if meta.get("provider") == "flow" and not meta.get("upscaled_from") \
-                        and meta.get("request", {}).get("seconds", 99) <= 10:
+                        and meta.get("request", {}).get("seconds", 99) <= 10 and (s.id, s.selected_take) not in asked:
                     need.append(s.id)
             if need:
                 steps.append(Step("run", f"ep{n:02d}: free 1080p upscale cards for {len(need)} picked takes",
                                   f"dramaforge flow {P} upscale -e {n}"))
                 return steps
+        if later:
+            waiting += later
+            continue
         out = project.p("out", f"ep{n:02d}_final.mp4")
         newest = max((project.resolve(s.selected_take).stat().st_mtime for s in ep.shots), default=0)
         newest = max(newest, project.episode_path(n).stat().st_mtime)
@@ -300,7 +342,7 @@ def next_steps(project: Project, episode: int | None = None) -> list[Step]:
                                      f"dramaforge build {P} -e {n}"))
             return steps
         if project.config.confirm_final and not approved(project, n, "final"):
-            steps.append(Step("human", f"ep{n:02d}: the user watches {out} from start to end with sound (lines, accent, "
-                              "subtitles); if it is fine, run", f"dramaforge approve {P} -e {n} --final"))
+            steps.append(Step("human", f"ep{n:02d}: {_draft_note(project, ep)}the user watches {out} from start to end with "
+                              "sound (lines, accent, subtitles); if it is fine, run", f"dramaforge approve {P} -e {n} --final"))
             return steps
-    return steps
+    return _browser_steps(project, cards, waiting) if waiting else steps
