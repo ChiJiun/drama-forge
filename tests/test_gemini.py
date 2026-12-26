@@ -7,7 +7,7 @@ from types import SimpleNamespace as NS
 from unittest import mock
 
 from dramaforge.providers import gemini
-from dramaforge.generate import generate_episode
+from dramaforge.generate import committed_cost, generate_episode
 from dramaforge.ledger import Ledger
 from dramaforge.next_step import next_steps
 from dramaforge.project import Project
@@ -115,32 +115,67 @@ class GeminiOmniTest(unittest.TestCase):
         self.run_it(c)
         self.assertEqual((len(tries), self.out.read_bytes()), (3, b"clip"))
 
-    def test_a_charge_without_a_clip_is_counted_and_stops_the_run(self):
-        c = FakeClient(states=["ACTIVE"])
-        c.files.download = mock.Mock(side_effect=ConnectionError("reset"))
+    def test_a_run_killed_while_waiting_leaves_the_cost_on_record(self):
+        c = FakeClient()
+        good = c._get
+        c.files.get = mock.Mock(side_effect=KeyboardInterrupt)
+        p, gen = self.project(c, budget=0.15)
+        with self.assertRaises(KeyboardInterrupt):
+            gen()
+        self.assertAlmostEqual(committed_cost(p), 0.0928)
+        self.assertEqual((next_steps(p)[0].kind, next_steps(p)[0].command.split()[-1]), ("run", "S01"))
+        c.files.get = good
+        gen("S01")  # only writes it down
+        self.assertEqual((c.creates, committed_cost(p)), (1, 0.0))
+        self.assertAlmostEqual(Ledger(p.root).total_cost(), 0.0928)
+        self.assertIn("i1", Ledger(p.root).entries()[-1]["extra"]["error"])
+        self.assertNotIn("S01", next_steps(p)[0].command)  # a person decides about paying again
+        with self.assertRaisesRegex(ProviderError, "budget"):
+            gen()
+        self.assertEqual(c.creates, 1)
+
+    def test_nothing_is_on_record_when_nothing_was_sent(self):
+        c = FakeClient()
+        c.files.upload = mock.Mock(side_effect=KeyboardInterrupt)
+        p, gen = self.project(c)
+        with self.assertRaises(KeyboardInterrupt):
+            gen()
+        self.assertEqual((c.creates, committed_cost(p), list(p.root.rglob(".*.sent"))), (0, 0.0, []))
+
+    def project(self, client, budget=None):
+        """(project, gen) that make shots with the fake client."""
         root = Path(self.tmp.name) / "show"
         import_script(root, TEMPLATES / "script-example.md")
         p = Project.load(root)
-        p.config.video_providers, p.config.budget_usd = ["gemini-omni"], 0.15
+        p.config.video_providers, p.config.budget_usd, p.config.confirm_storyboard = ["gemini-omni"], budget, False
         for item in [*p.bible.characters, *p.bible.locations]:
             for ref in item.ref_images:
                 p.resolve(ref).write_bytes(b"x")
-        with mock.patch.object(gemini, "_client", lambda **_: c), mock.patch.object(gemini, "POLL_SECONDS", 0), \
-                mock.patch.object(gemini, "_sdk_installed", lambda: True), \
-                mock.patch.dict("os.environ", {"GEMINI_API_KEY": "fake"}), \
-                mock.patch("dramaforge.generate.require_ffmpeg"):
-            def gen():
-                generate_episode(p, p.load_episode(1), resolution="360p", takes=1, log=lambda *_: None)
-            with self.assertRaises(ChargedError):
-                gen()
-            self.assertEqual(c.creates, 1)  # not one per shot
-            self.assertAlmostEqual(Ledger(root).total_cost(), 0.0928)
-            p.config.confirm_storyboard = False
-            step = next_steps(p)[0]  # only the text cards, which are free, may go on
-            self.assertTrue(step.kind == "run" and step.command.endswith("--shots S07,S13"), step)
-            with self.assertRaisesRegex(ProviderError, "budget"):
-                gen()
-            self.assertEqual(c.creates, 1)
+        for patch in (mock.patch.object(gemini, "_client", lambda **_: client), mock.patch.object(gemini, "POLL_SECONDS", 0),
+                      mock.patch.object(gemini, "_sdk_installed", lambda: True),
+                      mock.patch.dict("os.environ", {"GEMINI_API_KEY": "fake"}),
+                      mock.patch("dramaforge.generate.require_ffmpeg")):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+        def gen(*shots):
+            generate_episode(p, p.load_episode(1), resolution="360p", takes=1, only=list(shots) or None,
+                             log=lambda *_: None)
+        return p, gen
+
+    def test_a_charge_without_a_clip_is_counted_and_stops_the_run(self):
+        c = FakeClient(states=["ACTIVE"])
+        c.files.download = mock.Mock(side_effect=ConnectionError("reset"))
+        p, gen = self.project(c, budget=0.15)
+        with self.assertRaises(ChargedError):
+            gen()
+        self.assertEqual(c.creates, 1)  # not one per shot
+        self.assertAlmostEqual(Ledger(p.root).total_cost() + committed_cost(p), 0.0928)  # and only counted once
+        step = next_steps(p)[0]  # only the text cards, which are free, may go on
+        self.assertTrue(step.kind == "run" and step.command.endswith("--shots S07,S13"), step)
+        with self.assertRaisesRegex(ProviderError, "budget"):
+            gen()
+        self.assertEqual(c.creates, 1)
 
 
 if __name__ == "__main__":

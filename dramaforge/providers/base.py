@@ -36,6 +36,12 @@ class SubmitUnclear(NotReady):
     """No clear answer to a paid submit: the next shot would most likely end the same way."""
 
 
+def sent_path(out: Path) -> Path:
+    """Note left before a paid request that can't be collected again later. `gen` removes it once the
+    ledger has the cost, so a run that is killed while waiting still leaves the money on record."""
+    return out.with_name(f".{out.stem}.sent")
+
+
 def resolution_lines(resolution: str) -> int:
     return 2160 if resolution.lower() == "4k" else int(resolution.rstrip("p"))
 

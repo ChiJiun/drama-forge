@@ -4,6 +4,8 @@ Only the layout is read here (headings, "- label：value" lines, tables). Wordin
 writer wrote it; an agent may polish `action` afterwards (short-drama-storyboard skill).
 Anything missing, over a limit or not understood is reported with its place, and nothing is
 written: a silently dropped line of dialogue would only show up after the clips were paid for.
+So every line of sections 1-5 has to end up somewhere: a heading, a field, a table row or a note
+of the template itself (PROSE). Any other line is an error, not something to skip.
 """
 from __future__ import annotations
 
@@ -34,8 +36,9 @@ PLACE = ["地點與時間", "一定要有的東西", "光線與天氣"]
 STORY = ["這集發生什麼事", "開頭3秒的鉤子", "結尾懸念"]
 SHOT_COLUMNS = ["鏡", "秒", "場景", "人物", "畫面動作", "台詞", "文字", "鏡位", "音效"]
 TEXT_COLUMNS = ["編號", "出現在", "確切內容", "樣式"]
-# what the template has in its 【】, besides 【】 and 【例：…】: still there means not filled in
-BLANKS = {"誰，遇到什麼事，想要什麼，什麼擋住他", "第 1 集／第 1–3 集", "A／B／C／D", "整部作品最多幾點", "預設 2 次",
+# what the template has in its 【】, besides 【】: still there means not filled in
+BLANKS = {"例：懸疑帶一點幽默", "例：寫實、深夜冷色日光燈、輕微底片顆粒", "例：左手腕紅繩", "例：年輕男生，偏低，講話慢",
+          "誰，遇到什麼事，想要什麼，什麼擋住他", "第 1 集／第 1–3 集", "A／B／C／D", "整部作品最多幾點", "預設 2 次",
           "A. 先給我看定裝圖和分鏡（建議）／B. 直接生成到成片",
           "A. agent 自己選，最後給我看成片／B. 每集選好後先給我確認",
           "A. agent 抽影格檢查，聲音由我自己聽／B. 再把影片上傳 Gemini 檢查台詞與口型",
@@ -44,15 +47,37 @@ BLANKS = {"誰，遇到什麼事，想要什麼，什麼擋住他", "第 1 集�
           "T1 或 無", "紙張／手機／告示", "印刷／手寫／手機訊息"}
 
 
+# notes and tables of the template that say nothing about this drama (compared without bullets and *)
+PROSE = ("整集只選一種", "外型寫定後", "場景裡的海報", "分鏡表（", "畫面文字（", "動作要緊接上一鏡時", "同一鏡兩個人都講話時",
+         "鏡位可以寫", "有文字的鏡頭請獨立一鏡", "每張建議 20 字以內", "換行用「／」", "字由程式用真字型排版", "合計", "| 影片生成方式", "| A.", "| B.", "| C.", "| D.")
+BULLET = r"(?:[-*•·‧+－]|\d+[.)、])[ \t]*"
+INNER = r"(?i)(?:o\.?s\.?|v\.?o\.?|內心(?:話|獨白)?|心聲|心裡話|畫外音|旁白)(?:[，,、 ].*)?"  # a voice the lips must not follow
+
+
 class ScriptError(SchemaError):
     pass
+
+
+def _none(value: str) -> bool:
+    return value.strip("（）()。. ") in NONE
+
+
+def _skip(line: str) -> bool:
+    """Blank, a rule or code fence, a table's |---| line, or one of the template's own notes."""
+    bare = re.sub(rf"^\s*(?:{BULLET})?", "", line).replace("*", "").strip()
+    return not re.sub(r"[-=_|:`\s]", "", bare) or re.fullmatch(r"```\w*", bare) is not None or bare.startswith(PROSE)
+
+
+def _unread(line: str, bad: list[str], where: str) -> None:
+    what = "標題" if line.lstrip().startswith("#") else "這一行"
+    bad.append(f"{where}：看不懂{what}「{line.strip()[:30]}」，不知道要放進哪一欄。請移到對應的欄位或表格，不需要就刪掉")
 
 
 def _filled(value: str, bad: list[str], where: str) -> str:
     """The value, or "" while the 【...】 of the template is still there."""
     value = value.strip()
     if m := re.fullmatch(r"【([^【】]*)】(?:（.*）)?", value):
-        if not m[1].strip() or m[1].startswith("例：") or m[1] in BLANKS:
+        if not m[1].strip() or m[1] in BLANKS:
             return ""
     if "【" in value or "】" in value:
         bad.append(f"{where}：「{value[:30]}」還有【】。填好的內容請把【】拿掉；是內容的一部分就改用「」")
@@ -60,25 +85,31 @@ def _filled(value: str, bad: list[str], where: str) -> str:
 
 
 def _fields(block: str, known: list[str], bad: list[str], where: str) -> dict[str, str]:
-    """`- label（note）：value` lines, by label without the note or spaces. Indented lines below belong to the value."""
+    """`- label（note）：value` lines, by label without the note or spaces. Lines right below belong to the value."""
     raw: dict[str, str] = {}
     label = None
     for line in block.splitlines():
-        if m := re.match(rf"[-*] *([^：:\n]+){COLON}(.*)$", line):
-            label = re.split(r"[（(，,]", m[1])[0].replace(" ", "").strip("*")
+        if _skip(line):
+            label = None
+            continue
+        m = re.match(rf"\s*({BULLET})?([^：:\n]+){COLON}(.*)$", line)
+        name = re.split(r"[（(，,]", m[2])[0].replace(" ", "").strip("*") if m else ""
+        if m and (name in known or m[1] and not line[0].isspace()):
+            label = name
             if label not in known:
                 bad.append(f"{where}：看不懂「{label}」這一欄，欄名要和範本一樣")
             elif label in raw:
                 bad.append(f"{where}：「{label}」寫了兩次")
-            raw[label] = m[2].strip().removeprefix("**").strip()
-        elif re.match(r"[-*] ", line):
+            raw[label] = m[3].strip().removeprefix("**").strip()
+        elif re.match(BULLET, line):
             label = None
             bad.append(f"{where}：看不懂「{line[:30]}」，要寫成「- 欄名：內容」")
-        elif label and re.match(r"\s+\S", line):
-            more = re.sub(r"^\s*(?:[-*] )?", "", line).strip()
+        elif label and not line.lstrip().startswith(("#", "|", "｜", ">")):
+            more = re.sub(rf"^\s*(?:{BULLET})?", "", line).strip()
             raw[label] = f"{raw[label].rstrip('，。、')}，{more}" if raw[label] else more
-        elif line.strip():
+        else:
             label = None
+            _unread(line, bad, where)
     return {k: _filled(v, bad, f"{where}的「{k}」") for k, v in raw.items()}
 
 
@@ -89,14 +120,19 @@ def _parts(text: str, mark: str) -> list[tuple[str, str]]:
             for i, m in enumerate(found)]
 
 
-def _tables(block: str, bad: list[str], where: str) -> dict[str, list[dict[str, str]]]:
+def _tables(lines: list[str], bad: list[str], where: str) -> dict[str, list[dict[str, str]]]:
     """Rows of the shot table and the text table, keyed by their first column's name."""
     tables: dict[str, list[dict[str, str]]] = {"鏡": [], "編號": []}
     head: list[str] | None = None
-    for line in block.splitlines():
-        line = line.strip()
+    for line in map(str.strip, lines):
         if not line.startswith("|"):
-            head = None
+            if not _skip(line):
+                if head is not None and re.search(r"[|｜]", line):
+                    bad.append(f"{where}：「{line[:30]}」這一列的開頭和格子之間都要用半形的「|」")
+                else:
+                    _unread(line, bad, where)
+            if "|" not in line and "｜" not in line:
+                head = None
             continue
         cells = [c.replace("\\|", "|").strip().strip("*").strip()
                  for c in re.split(r"(?<!\\)\|", re.sub(r"(?<!\\)\|$", "", line[1:]))]
@@ -141,22 +177,38 @@ def _number(value: str, bad: list[str], where: str, unit: str = "") -> float | N
     value = unicodedata.normalize("NFKC", value).replace(",", "").strip()
     if value in NONE:
         return None
-    m = re.fullmatch(rf"[^\d.-]*(\d+(?:\.\d+)?)\s*(?:{unit})?[^\d]*", value)
+    m = re.fullmatch(rf"[^\d.-]*(\d+(?:\.\d+)?)\s*(?:{unit})?(?![\s]*[十百千萬kK])[^\d]*", value)
     if m is None:
         bad.append(f"{where}：「{value[:20]}」要是一個數字")
     return float(m[1]) if m else None
 
 
-def _letter(value: str) -> str:
-    return unicodedata.normalize("NFKC", value).strip()[:1].upper()
+def _choice(rules: dict[str, str], label: str, options: str, bad: list[str]) -> str:
+    """The letter picked for `label`; the first of `options` when left empty."""
+    value = unicodedata.normalize("NFKC", rules.get(label) or options[0]).strip().upper()
+    if value[0] not in options or re.match(r"[A-Z](?![.、。:： (（]|$)", value):
+        bad.append(f"事先授權：{label}要填 {'、'.join(options[:-1])} 或 {options[-1]} 其中一個，現在是「{rules.get(label)}」")
+        return options[0]
+    return value[0]
 
 
 def parse_script(text: str) -> tuple[ProjectConfig, Bible, list[Episode], list[str]]:
     """(config, bible, episodes, notes); raises ScriptError listing everything that must be fixed."""
-    text = text.replace("\r\n", "\n")
+    text = re.sub(r"^[ \t]*<!--.*?-->[ \t]*\n|<!--.*?-->", "", text.replace("\r\n", "\n").replace("\r", "\n"),
+                  flags=re.S | re.M)
     bad: list[str] = []
     notes: list[str] = []
-    sections = {m[0]: body for h, body in _parts(text, "##") if (m := re.match(r"\d+", h))}
+    sections: dict[str, str] = {}
+    for heading, body in _parts(text, "##"):
+        m = re.match(r"[0-6](?!\d)", unicodedata.normalize("NFKC", heading))
+        if m:  # a section copied for every character or episode is still one section
+            sections[m[0]] = sections.get(m[0], "") + "\n\n" + body
+        elif not all(map(_skip, body.splitlines())):
+            bad.append(f"看不懂標題「{heading[:30]}」，它下面的內容不會用到。要像範本一樣寫成「## 5. 分集劇本」，不需要就刪掉")
+    for n in "345":
+        for line in re.split(r"^### ", sections.get(n, ""), maxsplit=1, flags=re.M)[0].splitlines():
+            if not _skip(line):
+                _unread(line, bad, f"第 {n} 節")
 
     def need(fields: dict[str, str], label: str, where: str) -> str:
         if not fields.get(label):
@@ -167,10 +219,10 @@ def parse_script(text: str) -> tuple[ProjectConfig, Bible, list[Episode], list[s
     title = need(work, "劇名", "作品設定")
     for label in ("一句話故事", "類型與語氣", "這次要做的集數"):
         need(work, label, "作品設定")
-    letter = _letter(rules.get("影片生成方式") or "A")
-    if letter not in WORKFLOWS:
-        bad.append(f"事先授權：影片生成方式要填 A、B、C 或 D，現在是「{letter}」")
-    config = ProjectConfig(title=title, video_providers=[WORKFLOWS.get(letter, "flow")])
+    letter = _choice(rules, "影片生成方式", "".join(WORKFLOWS), bad)
+    config = ProjectConfig(title=title, video_providers=[WORKFLOWS[letter]])
+    if letter in "BC":
+        config.final_resolution = "720p"  # the free upscale to 1080p is Flow's
     if letter == "D":
         config.image_providers = ["gemini-app"]
     money = rules.get("花費上限", "")
@@ -185,26 +237,26 @@ def parse_script(text: str) -> tuple[ProjectConfig, Bible, list[Episode], list[s
         bad.append("事先授權：選 B 或 C 時一定要填「花費上限」")
     if letter == "A" and config.flow_credits_available is None:
         bad.append("事先授權：選 A 時一定要填「Flow 點數上限」")
-    voice = _letter(rules.get("對白聲音") or "A")
-    if voice not in "AB":
-        bad.append(f"事先授權：對白聲音要填 A 或 B，現在是「{rules['對白聲音']}」")
-    dubbed = voice == "B"
+    dubbed = _choice(rules, "對白聲音", "AB", bad) == "B"
     config.visual_review = config.confirm_final = True
-    first = _letter(rules.get("生成前確認") or "A")
-    if first not in "AB":
-        bad.append(f"事先授權：生成前確認要填 A 或 B，現在是「{rules['生成前確認']}」")
-    config.confirm_storyboard = first != "B"
-    if rules.get("音樂", "") not in NONE:
+    config.confirm_storyboard = _choice(rules, "生成前確認", "AB", bad) == "A"
+    if _choice(rules, "選版本", "AB", bad) == "B":
+        notes.append("選版本填 B：每集選好版本後，要先給使用者確認才組片")
+    if _choice(rules, "審片", "AB", bad) == "B":
+        notes.append("審片填 B：影格檢查之外，還要把影片上傳 Gemini 檢查台詞與口型")
+    if not _none(rules.get("音樂", "")):
         notes.append("音樂要手動放進專案，並在分鏡檔填 bgm")
 
     def entries(section: str, known: list[str], labels: list[str], optional: list[str], kind: str,
                 prefix: str) -> dict[str, dict]:
         out: dict[str, dict] = {}
         for name, body in _parts(sections.get(section, ""), "###"):
-            name = _filled(name, bad, f"{kind}名稱")
+            name = _filled(name.strip("* "), bad, f"{kind}名稱")
+            f = _fields(body, known, bad, f"{kind}「{name or '（沒有名稱）'}」")
             if not name:
+                if any(f.values()):
+                    bad.append(f"{kind}：有一個填了內容，但「###」後面沒有寫名稱")
                 continue
-            f = _fields(body, known, bad, f"{kind}「{name}」")
             words = [need(f, label, f"{kind}「{name}」") for label in labels] + [f.get(o, "") for o in optional]
             if name in out:
                 bad.append(f"{kind}「{name}」重複")
@@ -222,7 +274,7 @@ def parse_script(text: str) -> tuple[ProjectConfig, Bible, list[Episode], list[s
     avoid = work.get("絕對不要出現的東西", "")
     bible = Bible.from_dict({
         "style": STYLE + (f", {look}" if look else ""),
-        "negative": NEGATIVE + (f", {avoid}" if avoid not in NONE else ""),
+        "negative": NEGATIVE + (f", {avoid}" if not _none(avoid) else ""),
         "characters": [{"id": p["id"], "name": p["name"], "description": p["description"],
                         "ref_images": [f"refs/{p['id']}_sheet.png"],
                         "voice": {"provider": "mock", "voice": p["id"],
@@ -236,6 +288,10 @@ def parse_script(text: str) -> tuple[ProjectConfig, Bible, list[Episode], list[s
     for heading, body in _parts(sections.get("5", ""), "###"):
         m = re.match(rf"第\s*(.+?)\s*集\s*{COLON}?\s*(.*)", heading)
         if m and m[1] == "【】":  # the template's own empty episode
+            top, rest = _split_story(body)
+            if any(_fields("\n".join(top), STORY, [], "").values()) \
+                    or any(v for r in _tables(rest, [], "")["鏡"] for k, v in r.items() if k != "鏡"):
+                bad.append("分集劇本：有一集填了內容，但標題沒有寫是第幾集")
             continue
         number = _episode_number(m[1]) if m else None
         if number is None:
@@ -244,22 +300,26 @@ def parse_script(text: str) -> tuple[ProjectConfig, Bible, list[Episode], list[s
         where = f"第 {number} 集"
         if any(e.number == number for e in episodes):
             bad.append(f"{where}重複")
-        story = _fields("\n".join(_story_lines(body)), STORY, bad, where)
+        top, rest = _split_story(body)
+        story = _fields("\n".join(top), STORY, bad, where)
         for label in STORY:
             need(story, label, where)
-        tables = _tables(body, bad, where)
+        tables = _tables(rest, bad, where)
         texts = {r["編號"]: r for r in tables["編號"] if r.get("編號")}
         if len(texts) < len(tables["編號"]):
             bad.append(f"{where}：畫面文字表的編號重複或空白")
-        shots = [_shot(r, where, people, places, texts, dubbed, bad) for r in tables["鏡"]]
+        shots: list[dict] = []
+        for r in tables["鏡"]:
+            shots.append(_shot(r, where, people, places, texts, dubbed, [x["id"] for x in shots], bad))
         ids = [x["id"].lower() for x in shots]
         for x in shots:
             if not re.fullmatch(r"[A-Za-z0-9]+", x["id"]):
                 bad.append(f"{where}：鏡號「{x['id']}」只能用英文和數字，例如 S01")
             elif ids.count(x["id"].lower()) > 1:
                 bad.append(f"{where}：鏡號 {x['id']} 重複")
-            if x["continue_from"] and x["continue_from"].lower() not in ids[:ids.index(x["id"].lower())]:
-                bad.append(f"{where} {x['id']}：要接的「{x['continue_from']}」不是前面的鏡號")
+        used = {r["文字"] for r in tables["鏡"]}
+        if spare := [k for k in texts if k not in used]:
+            bad.append(f"{where}：畫面文字「{'、'.join(spare)}」沒有任何一鏡用到，請在分鏡表的「文字」欄填編號，不需要就刪掉")
         ep = Episode.from_dict({"number": number, "title": _filled(m[2], bad, where) or where, "shots": shots})
         if not shots:
             bad.append(f"{where}：分鏡表是空的")
@@ -278,9 +338,17 @@ def parse_script(text: str) -> tuple[ProjectConfig, Bible, list[Episode], list[s
                         bad.append(f"{where} {s.id}：文字太多，一張放不下，請拆成兩鏡（{e}）")
         if any(ln.mode == "vo" for s in ep.shots for ln in s.lines):
             notes.append(f"{where}：有配音台詞，要先在 bible.json 與 project.json 設定配音服務")
+        total = re.search(rf"^\W*合計\W*?{COLON}\D{{0,3}}(\d+(?:\.\d+)?)", body, re.M)
+        if total and float(total[1]) != ep.duration:
+            notes.append(f"{where}：合計寫 {total[1]} 秒，分鏡表加起來是 {ep.duration:g} 秒，請確認有沒有漏掉一鏡")
         episodes.append(ep)
     if odd := [h for h in re.findall(r"^#+ *(第.+集.*)$", text, re.M) if f"### {h}" not in text.splitlines()]:
         bad.append(f"分集劇本：集的標題前面要剛好三個 #，請改「{odd[0][:30]}」")
+    if not _none(rules.get("旁白", "")) and not any(ln.speaker == "narrator" for e in episodes for s in e.shots for ln in s.lines):
+        notes.append("旁白填了「有」，但分鏡表裡沒有「旁白：…」的台詞")
+    planned = [_episode_number(x) for x in re.split(r"[^\d一二三四五六七八九十]+", unicodedata.normalize("NFKC", work.get("這次要做的集數", ""))) if x]
+    if episodes and planned and None not in planned and max(planned) > max(e.number for e in episodes):
+        notes.append(f"這次要做的集數寫「{work['這次要做的集數']}」，劇本裡只有第 {'、'.join(str(e.number) for e in episodes)} 集")
     if not episodes:
         bad.append("分集劇本：找不到「### 第 1 集：集名」")
     if bad:
@@ -288,15 +356,35 @@ def parse_script(text: str) -> tuple[ProjectConfig, Bible, list[Episode], list[s
     return config, bible, episodes, notes
 
 
-def _story_lines(body: str) -> list[str]:
-    """The part of an episode above its tables; the bullets below are the template's own notes."""
+def _split_story(body: str) -> tuple[list[str], list[str]]:
+    """The fields of an episode, and everything from its first table on."""
     lines = body.splitlines()
     end = next((i for i, ln in enumerate(lines) if ln.strip().startswith("|")), len(lines))
-    return lines[:end]
+    return lines[:end], lines[end:]
+
+
+def _follows(action: str, before: list[str], bad: list[str], where: str) -> tuple[str, str | None]:
+    """(action, shot it goes on from) for an action that starts with 接 S03： or 接上一鏡："""
+    m = re.match(r"[*「『（(]*\s*(?:緊)?(?:承)?接(?:續|著)?\s*(上一鏡|前一鏡|(?:鏡\s*)?[A-Za-z0-9]+)", action)
+    if m is None:
+        return action, None
+    said, rest = re.sub(r"^鏡\s*", "", m[1]), action[m.end():]
+    end = re.match(r"\s*[：:，,、。」』）)*]+[：:，,、\s*]*|\s+|$", rest)
+    if said in ("上一鏡", "前一鏡"):
+        found = before[-1] if before else None
+    else:
+        found = next((b for b in before if b.lower() == said.lower()), None)
+        if found is None and not re.fullmatch(r"[A-Za-z]{1,3}\d+", said) and not re.match(r"\s*[：:]", rest):
+            return action, None  # 接 3 通電話
+    if found is None:
+        bad.append(f"{where}：要接的「{said}」不是前面的鏡號")
+    elif end is None and said in ("上一鏡", "前一鏡"):
+        bad.append(f"{where}：動作要接上一鏡時，請寫成「接 {found}：動作」")
+    return rest[end.end():] if end else rest, found
 
 
 def _shot(row: dict[str, str], where: str, people: dict, places: dict, texts: dict, dubbed: bool,
-          bad: list[str]) -> dict:
+          before: list[str], bad: list[str]) -> dict:
     row = {c: row.get(c, "") for c in SHOT_COLUMNS}
     sid = row["鏡"]
     where = f"{where} {sid}"
@@ -306,15 +394,13 @@ def _shot(row: dict[str, str], where: str, people: dict, places: dict, texts: di
     place = places.get(row.get("場景", ""))
     if place is None:
         bad.append(f"{where}：場景「{row.get('場景', '')}」沒有在第 4 節寫")
-    cast = [n for n in re.split(r"[、，,／/]", row.get("人物", "")) if n.strip() not in NONE]
+    cast = [n for n in re.split(r"[、，,／/]", row.get("人物", "")) if not _none(n) and n.strip() != "無人"]
     if len(cast) > MAX_CHARS:
         bad.append(f"{where}：一鏡最多 {MAX_CHARS} 個角色")
     for n in cast:
         if n.strip() not in people:
             bad.append(f"{where}：人物「{n.strip()}」沒有在第 3 節寫")
-    action, follows = row.get("畫面動作", ""), None
-    if m := re.match(r"接\s*([A-Za-z][A-Za-z0-9]*)\s*[：:，,、]?\s*", action):
-        action, follows = action[m.end():], m[1]
+    action, follows = _follows(row.get("畫面動作", ""), before, bad, where)
     if not action:
         bad.append(f"{where}：畫面動作沒有填")
 
@@ -322,7 +408,9 @@ def _shot(row: dict[str, str], where: str, people: dict, places: dict, texts: di
     spoken = row.get("台詞", "")
     names = "|".join(map(re.escape, sorted([*people, "旁白"], key=len, reverse=True)))
     says = rf"(?:{names})\s*(?:[〔（(][^〕）)]*[〕）)])?\s*{COLON}"  # someone starts to speak
-    for part in [] if spoken in NONE else re.split(rf"／|<br\s*/?>|/(?=\s*{says})", spoken):
+    # ... or somebody who isn't in the cast: a short name and a colon after the end of a sentence
+    other = rf"[\s！。？!?…；;~～」]\s*([^\s\d：:，。！？!?、；;]{{1,8}})\s*(?:OS|VO)?\s*(?:[〔（(][^〕）)]*[〕）)])?\s*{COLON}(?!\d)"
+    for part in [] if _none(spoken) else re.split(rf"／|<br\s*/?>|/(?=\s*{says})", spoken):
         m = re.fullmatch(rf"\s*([^〔（(：:]+?)\s*(?:[〔（(](.*?)[〕）)])?\s*{COLON}\s*(.+?)\s*", part)
         if not m:
             bad.append(f"{where}：台詞要寫成「角色〔語氣〕：內容」，兩個人之間用「／」隔開")
@@ -334,6 +422,15 @@ def _shot(row: dict[str, str], where: str, people: dict, places: dict, texts: di
         if re.search(says, m[3]):
             bad.append(f"{where}：一格裡有兩個人說話，中間要用「／」隔開")
             continue
+        if odd := re.search(other, m[3], re.I):
+            bad.append(f"{where}：「{odd[1]}：」看起來是另一個人說話，中間要用「／」隔開；是同一句話就不要用冒號")
+            continue
+        if m[2] and not narrator and re.fullmatch(INNER, m[2].strip()):
+            bad.append(f"{where}：「{m[2]}」是內心話，嘴巴不會動。請改成「旁白：…」（要配音），或改成小聲說出來")
+            continue
+        if odd := re.search(r"[（(〔][^）)〕]*[）)〕]", m[3]):
+            bad.append(f"{where}：台詞裡的「{odd[0]}」會被唸出來。動作寫在「畫面動作」，語氣寫在角色名後面的〔〕")
+            continue
         lines.append({"speaker": "narrator" if narrator else people[m[1]]["id"], "text": m[3],
                       "start": round(start, 2), "mode": "vo" if narrator or dubbed else "native",
                       "style": m[2] or ""})
@@ -344,7 +441,7 @@ def _shot(row: dict[str, str], where: str, people: dict, places: dict, texts: di
 
     card = row.get("文字", "")
     note = ""
-    if card not in NONE:
+    if not _none(card):
         if not (texts.get(card) or {}).get("確切內容"):
             bad.append(f"{where}：文字「{card}」在畫面文字表沒有內容")
         else:
@@ -360,7 +457,7 @@ def _shot(row: dict[str, str], where: str, people: dict, places: dict, texts: di
     size = "INSERT" if note else next((v for k, v in SIZES if k in camera), "MS")
     return {"id": sid, "duration": float(seconds), "size": size, "location": place["id"] if place else "",
             "characters": [people[n.strip()]["id"] for n in cast if n.strip() in people],
-            "action": action, "camera": camera, "sfx": "" if row.get("音效", "") in NONE else row["音效"],
+            "action": action, "camera": camera, "sfx": "" if _none(row.get("音效", "")) else row["音效"],
             "kind": "still" if note else "ref2v", "lines": lines, "continue_from": follows, "notes": note}
 
 
@@ -384,7 +481,7 @@ def import_script(root: str | Path, script: str | Path) -> tuple[Project, list[i
         raise ScriptError(f"{root} 已經有 {'、'.join(taken)}，請換一個新的資料夾")
     root.mkdir(parents=True, exist_ok=True)
     made = [root / "project.json", root / "bible.json",
-            *(root / "episodes" / f"ep{ep.number:02d}.shots.json" for ep in episodes)]
+            *(root / "episodes" / f"ep{ep.number:02d}.shots.json" for ep in episodes), *([] if kept else [copy])]
     try:
         made[0].write_text(to_json(config), encoding="utf-8")
         made[1].write_text(to_json(bible), encoding="utf-8")

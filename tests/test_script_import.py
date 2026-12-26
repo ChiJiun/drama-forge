@@ -87,7 +87,23 @@ class ScriptImportTest(unittest.TestCase):
                 ("- 對白聲音：A", "- 對白聲音：配音服務", "要填 A 或 B"),
                 ("- Flow 點數上限（選 A 必填）：300", "- Flow 點數上限（選 A 必填）：", "選 A 時一定要填"),
                 ("合計：86 秒", "合計：86 秒\n\n### 下集預告\n\n內容", "看不懂標題「下集預告」"),
-                ("合計：86 秒", "合計：86 秒\n\n#### 第 2 集：不見了", "剛好三個 #")):
+                ("合計：86 秒", "合計：86 秒\n\n#### 第 2 集：不見了", "剛好三個 #"),
+                ("合計：86 秒", "合計：86 秒\n\n## 7. 補充\n\nS05 要慢動作", "看不懂標題「7. 補充」"),
+                ("合計：86 秒", "- 備註：S05 要慢動作\n\n合計：86 秒", "看不懂這一行「- 備註：S05 要慢動作」"),
+                ("## 4. 場景（每個場景一份）\n", "## 4. 場景（每個場景一份）\n\n都在晚上拍\n", "看不懂這一行「都在晚上拍」"),
+                ("- 臉與髮型（必填）：黑色短髮，", "\n有鬍渣\n- 臉與髮型（必填）：黑色短髮，", "看不懂這一行「有鬍渣」"),
+                ("| S19 |", "S19 |", "都要用半形的「|」"),
+                ("| S19 |", "｜ S19 |", "都要用半形的「|」"),
+                ("| T2 | 紙張", "| T3 | 紙張", "畫面文字「T3」沒有任何一鏡用到"),
+                ("### 店長\n", "### 【角色名】\n", "沒有寫名稱"),
+                ("### 第 1 集：年終", "### 第【】集：年終", "沒有寫是第幾集"),
+                ("寫實、深夜冷色日光燈、輕微底片顆粒", "【例：復古錄影帶】", "還有【】"),
+                ("- Flow 點數上限（選 A 必填）：300", "- Flow 點數上限（選 A 必填）：1千點", "要是一個數字"),
+                ("- 選版本：A", "- 選版本：A／B", "選版本要填 A 或 B"),
+                (line, "阿哲：謝謝！ 路人：不客氣", "「路人：」看起來是另一個人說話"),
+                (line, "阿哲（OS）：我完了", "內心話"),
+                (line, "阿哲：（鞠躬）謝謝", "會被唸出來"),
+                ("阿哲雙手接過紅包鞠躬", "接上一鏡的動作，阿哲鞠躬", "請寫成「接 S03：動作」")):
             self.assertIn(said, self.problems(old, new), new)
 
     def test_other_ways_to_write_the_same(self):
@@ -103,9 +119,35 @@ class ScriptImportTest(unittest.TestCase):
             self.assertEqual([(ln.speaker, ln.text) for ln in ep.shots[3].lines], [("c01", "謝謝"), ("c02", "不客氣")])
         _, _, (ep,), _ = parsed("阿哲雙手接過紅包鞠躬", "接 S03，阿哲鞠躬")
         self.assertEqual((ep.shots[3].continue_from, ep.shots[3].action), ("S03", "阿哲鞠躬"))
+        for new in ("接 s03：阿哲鞠躬", "接上一鏡：阿哲鞠躬", "「接 S03：」阿哲鞠躬", "**接 S03：**阿哲鞠躬"):
+            _, _, (ep,), _ = parsed("阿哲雙手接過紅包鞠躬", new)
+            self.assertEqual((ep.shots[3].continue_from, ep.shots[3].action), ("S03", "阿哲鞠躬"), new)
+        _, _, (ep,), _ = parsed("阿哲雙手接過紅包鞠躬", "接 3 通電話，阿哲鞠躬")
+        self.assertEqual((ep.shots[3].continue_from, ep.shots[3].action), (None, "接 3 通電話，阿哲鞠躬"))
+        _, bible, _, _ = parsed("黑色短髮，黑色粗框眼鏡，偏瘦", "黑色短髮\n黑色粗框眼鏡，偏瘦")  # no indent
+        self.assertIn("黑色短髮，黑色粗框眼鏡，偏瘦", bible.characters[0].description)
+        _, bible, _, _ = parsed("- 絕對不要出現的東西（選填）：無", "• 絕對不要出現的東西（選填）：\n蛇、小孩")
+        self.assertIn("蛇、小孩", bible.negative)
+        _, _, (ep,), _ = parsed("| S07 | 4 |", "<!-- 想再改 -->\n| S07 | 4 |")
+        self.assertEqual(len(ep.shots), 19)
+        section = EXAMPLE[EXAMPLE.index("## 5."):]  # the whole section copied for the next episode
+        eps = parse_script(EXAMPLE + "\n" + section.replace("第 1 集", "第 2 集", 1))[2]
+        self.assertEqual([(e.number, len(e.shots)) for e in eps], [(1, 19), (2, 19)])
         episode = EXAMPLE[EXAMPLE.index("### 第 1 集"):]
         eps = parse_script(EXAMPLE + "\n" + episode.replace("第 1 集", "第十二集", 1))[2]
         self.assertEqual([(e.number, len(e.shots)) for e in eps], [(1, 19), (12, 19)])
+
+    def test_choices_the_program_cannot_carry_out_are_passed_on(self):
+        text = EXAMPLE
+        for old, new in (("- 選版本：A", "- 選版本：B"), ("- 審片：A", "- 審片：B"), ("- 旁白：沒有", "- 旁白：有"),
+                         ("合計：86 秒", "合計：90 秒"), ("這次要做的集數（必填）：第 1 集", "這次要做的集數（必填）：第 1–3 集"),
+                         ("- 影片生成方式：A", "- 影片生成方式：B. Seedance"), ("選 B 或 C 必填）：", "選 B 或 C 必填）：15")):
+            self.assertIn(old, text)
+            text = text.replace(old, new, 1)
+        config, _, _, notes = parse_script(text)
+        for said in ("選版本填 B", "審片填 B", "旁白填了「有」", "合計寫 90 秒，分鏡表加起來是 86 秒", "劇本裡只有第 1 集"):
+            self.assertTrue(any(said in n for n in notes), said)
+        self.assertEqual(config.final_resolution, "720p")
 
     def test_other_files_in_the_folder_are_kept(self):
         with tempfile.TemporaryDirectory() as d:

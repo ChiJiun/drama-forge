@@ -15,6 +15,7 @@ Model ids are overridable with env vars because Google renames previews often.
 from __future__ import annotations
 
 import base64
+import json
 import mimetypes
 import re
 import time
@@ -22,10 +23,11 @@ import wave
 from pathlib import Path
 
 from .base import (AccountError, Capabilities, ChargedError, ImageRequest, ProviderError, TTSRequest, VideoRequest,
-                   VideoResult, env)
+                   VideoResult, env, sent_path)
 
 
 POLL_SECONDS, MAX_POLLS, DOWNLOAD_TRIES = 5, 120, 3
+SUBMIT_TIMEOUT = 600  # seconds; the SDK's own default is to wait forever
 
 
 def _client(once: bool = False):
@@ -38,7 +40,8 @@ def _client(once: bool = False):
     key = env("GEMINI_API_KEY") or env("GOOGLE_API_KEY")
     if not key:
         raise ProviderError("set GEMINI_API_KEY")
-    return genai.Client(api_key=key, **({"http_options": {"retry_options": {"attempts": -1}}} if once else {}))
+    return genai.Client(api_key=key, **({"http_options": {
+        "retry_options": {"attempts": -1}, "timeout": SUBMIT_TIMEOUT * 1000}} if once else {}))
 
 
 def _sdk_installed() -> bool:
@@ -106,6 +109,10 @@ class GeminiOmniVideo:
                 f = self._upload(client, path)
                 parts.append({"type": "image", "uri": f.uri, "mime_type": f.mime_type})
             parts.append({"type": "text", "text": prompt})
+            note = {"provider": self.name, "model": self.model, "prompt": prompt, "refs": frames or refs,
+                    "request": {"resolution": req.resolution, "seconds": req.seconds},
+                    "cost_usd": self.caps.cost(req.seconds, req.resolution)}
+            sent_path(out).write_text(json.dumps(note, ensure_ascii=False), encoding="utf-8")
             sent = True
             interaction = submit.interactions.create(
                 model=self.model,
@@ -120,6 +127,8 @@ class GeminiOmniVideo:
                 store=True,  # needed for delivery by uri
                 **extra,
             )
+            sent_path(out).write_text(json.dumps({**note, "interaction_id": interaction.id}, ensure_ascii=False),
+                                      encoding="utf-8")
             self._save(client, interaction, out)
         except Exception as e:  # the SDK has several error families; none may escape unrecorded
             code = getattr(e, "status_code", None) or getattr(e, "code", None)

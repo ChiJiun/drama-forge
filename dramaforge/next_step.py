@@ -18,7 +18,7 @@ from pathlib import Path
 
 from .audio import paid_lines
 from .flow_batch import card_shot, cards_to_move, current_tool, flow_wanted, load_cards, needs_names, todo
-from .generate import committed_cost, open_job
+from .generate import committed_cost, open_job, sent_notes
 from .ledger import Ledger
 from .lint import lint_episode
 from .project import Project
@@ -62,6 +62,10 @@ def _job_step(project: Project, ep) -> Step | None:
     jobs = [(s, j) for s in ep.shots if (j := open_job(project, ep.number, s)) is not None]
     gen = f"dramaforge gen {project.root} -e {ep.number} --shots "
     good = [s.id for s, j in jobs if not job_blocked(*j)]
+    broken_off = [s.id for s in ep.shots if sent_notes(project, ep.number, s)]
+    if broken_off:
+        return Step("run", f"ep{ep.number:02d}: write down {len(broken_off)} paid requests that were broken off "
+                    "(no new charge)", gen + ",".join(broken_off))
     if good:
         return Step("run", f"ep{ep.number:02d}: collect {len(good)} already submitted jobs (no new charge)",
                     gen + ",".join(good))

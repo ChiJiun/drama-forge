@@ -65,12 +65,15 @@ class Project:
         pick = next((n for n in names if n in family), family[0])
         self.config.video_providers = [pick] + [n for n in names if n != pick]
         path = self.p("project.json")
+        current = self.read_settings(self.root) == self.settings
         data = load_json(path)
         data["video_providers"] = self.config.video_providers
         for k, v in settings.items():
             setattr(self.config, k, v)
             data[k] = v
         path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        if current:  # our own change; somebody else's before it must still be noticed
+            self.settings = self.read_settings(self.root)
         return pick
 
     # ---- episodes
