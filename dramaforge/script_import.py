@@ -47,11 +47,25 @@ BLANKS = {"例：懸疑帶一點幽默", "例：寫實、深夜冷色日光燈�
           "T1 或 無", "紙張／手機／告示", "印刷／手寫／手機訊息"}
 
 
-# notes and tables of the template that say nothing about this drama (compared without bullets and *)
-PROSE = ("整集只選一種", "外型寫定後", "場景裡的海報", "分鏡表（", "畫面文字（", "動作要緊接上一鏡時", "同一鏡兩個人都講話時",
-         "鏡位可以寫", "有文字的鏡頭請獨立一鏡", "每張建議 20 字以內", "換行用「／」", "字由程式用真字型排版", "合計", "| 影片生成方式", "| A.", "| B.", "| C.", "| D.")
+# the template's own notes (whole lines, compared without bullets and *): they say nothing about this drama
+PROSE = {
+    "整集只選一種，混用時臉和色調容易跑掉。",
+    "整集只選一種，混用時臉和色調容易跑掉。中途要換帳號或換工具，一個指令就能搬過去。",
+    "外型寫定後，整部劇不改；換裝請當成另一個造型另外寫一份。",
+    "場景裡的海報、包裝、招牌預設不放可讀文字。需要觀眾讀懂的字寫在每集的「畫面文字」表。",
+    "分鏡表（必填。鏡位、音效可留空）",
+    "動作要緊接上一鏡時，在動作最前面寫「接 S01：」。",
+    "同一鏡兩個人都講話時，依先後寫，中間用「／」隔開，字數合併計算。",
+    "鏡位可以寫：大特寫、特寫、近景、中景、中遠景、全景、大遠景、過肩、主觀、物件特寫。",
+    "畫面文字（觀眾必須讀懂的字才寫，一字不差）",
+    "有文字的鏡頭請獨立一鏡，只拍那個東西，不放人物和台詞，至少 3 秒。",
+    "每張建議 20 字以內；表格類只寫觀眾要看懂的那幾格。",
+    "換行用「／」。樣式寫「印刷表格」時，「初一：阿哲」會排成左右兩欄，例如：`春節排班表／初一：阿哲／初二：阿哲`。",
+    "字由程式用真字型排版，不會出現假字。",
+}
+ALSO = r"合計\s*[：:].*|分鏡表|畫面文字|\| *(?:影片生成方式|[A-D]\.) .*"  # the total, bare titles, the table of section 2
 BULLET = r"(?:[-*•·‧+－]|\d+[.)、])[ \t]*"
-INNER = r"(?i)(?:o\.?s\.?|v\.?o\.?|內心(?:話|獨白)?|心聲|心裡話|畫外音|旁白)(?:[，,、 ].*)?"  # a voice the lips must not follow
+INNER = r"(?i)(?<![a-z])(?:o\.?s\.?|v\.?o\.?)(?![a-z])|內心(?:$|[話獨ov，,、 ])|心想|心聲|心裡話|畫外音|^旁白"  # a voice the lips must not follow
 
 
 class ScriptError(SchemaError):
@@ -65,7 +79,7 @@ def _none(value: str) -> bool:
 def _skip(line: str) -> bool:
     """Blank, a rule or code fence, a table's |---| line, or one of the template's own notes."""
     bare = re.sub(rf"^\s*(?:{BULLET})?", "", line).replace("*", "").strip()
-    return not re.sub(r"[-=_|:`\s]", "", bare) or re.fullmatch(r"```\w*", bare) is not None or bare.startswith(PROSE)
+    return not re.sub(r"[-=_|:`\s]", "", bare) or bare in PROSE or re.fullmatch(rf"```\w*|{ALSO}", bare) is not None
 
 
 def _unread(line: str, bad: list[str], where: str) -> None:
@@ -179,15 +193,16 @@ def _number(value: str, bad: list[str], where: str, unit: str = "") -> float | N
         return None
     m = re.fullmatch(rf"[^\d.-]*(\d+(?:\.\d+)?)\s*(?:{unit})?(?![\s]*[十百千萬kK])[^\d]*", value)
     if m is None:
-        bad.append(f"{where}：「{value[:20]}」要是一個數字")
+        bad.append(f"{where}：「{value[:20]}」要是一個數字，只寫阿拉伯數字")
     return float(m[1]) if m else None
 
 
 def _choice(rules: dict[str, str], label: str, options: str, bad: list[str]) -> str:
     """The letter picked for `label`; the first of `options` when left empty."""
     value = unicodedata.normalize("NFKC", rules.get(label) or options[0]).strip().upper()
-    if value[0] not in options or re.match(r"[A-Z](?![.、。:： (（]|$)", value):
-        bad.append(f"事先授權：{label}要填 {'、'.join(options[:-1])} 或 {options[-1]} 其中一個，現在是「{rules.get(label)}」")
+    if value[0] not in options or re.match(rf"[A-Z](?![.、。:： (（]|$)|[A-Z]\s*[、或和/]\s*[{options}]", value):
+        bad.append(f"事先授權：{label}要填 {'、'.join(options[:-1])} 或 {options[-1]} 其中一個，只寫字母，"
+                   f"現在是「{rules.get(label)}」")
         return options[0]
     return value[0]
 
@@ -229,6 +244,9 @@ def parse_script(text: str) -> tuple[ProjectConfig, Bible, list[Episode], list[s
     if re.search(r"台幣|臺幣|NT|TWD", money, re.I) or ("元" in money and "美" not in money):
         bad.append(f"事先授權：花費上限要寫美元，現在是「{money}」")
     config.budget_usd = _number(money, bad, "事先授權的花費上限")
+    for label in ("花費上限", "Flow點數上限"):
+        if re.search(r"每(?:一)?[集鏡天月]", rules.get(label, "")):
+            bad.append(f"事先授權：{label}要寫整部作品的合計，現在是「{rules[label]}」")
     credits = _number(rules.get("Flow點數上限", ""), bad, "事先授權的 Flow 點數上限")
     config.flow_credits_available = int(credits) if credits is not None else None
     retries = _number(rules.get("每鏡最多重生幾次", ""), bad, "事先授權的重生次數")
@@ -337,7 +355,12 @@ def parse_script(text: str) -> tuple[ProjectConfig, Bible, list[Episode], list[s
                     except ProviderError as e:
                         bad.append(f"{where} {s.id}：文字太多，一張放不下，請拆成兩鏡（{e}）")
         if any(ln.mode == "vo" for s in ep.shots for ln in s.lines):
-            notes.append(f"{where}：有配音台詞，要先在 bible.json 與 project.json 設定配音服務")
+            notes.append(f"{where}：有配音台詞，要先在 bible.json 與 project.json 設定配音服務，"
+                         "並照第 3 節的「聲音」替每個角色挑聲線")
+        for s in ep.shots:
+            if off := [p["name"] for p in people.values() if p["id"] not in s.characters
+                       and any(ln.speaker == p["id"] for ln in s.lines)]:
+                notes.append(f"{where} {s.id}：說話的「{'、'.join(off)}」不在這一鏡的人物欄，會當成畫面外的聲音")
         total = re.search(rf"^\W*合計\W*?{COLON}\D{{0,3}}(\d+(?:\.\d+)?)", body, re.M)
         if total and float(total[1]) != ep.duration:
             notes.append(f"{where}：合計寫 {total[1]} 秒，分鏡表加起來是 {ep.duration:g} 秒，請確認有沒有漏掉一鏡")
@@ -365,22 +388,30 @@ def _split_story(body: str) -> tuple[list[str], list[str]]:
 
 def _follows(action: str, before: list[str], bad: list[str], where: str) -> tuple[str, str | None]:
     """(action, shot it goes on from) for an action that starts with 接 S03： or 接上一鏡："""
-    m = re.match(r"[*「『（(]*\s*(?:緊)?(?:承)?接(?:續|著)?\s*(上一鏡|前一鏡|(?:鏡\s*)?[A-Za-z0-9]+)", action)
-    if m is None:
-        return action, None
-    said, rest = re.sub(r"^鏡\s*", "", m[1]), action[m.end():]
-    end = re.match(r"\s*[：:，,、。」』）)*]+[：:，,、\s*]*|\s+|$", rest)
-    if said in ("上一鏡", "前一鏡"):
-        found = before[-1] if before else None
-    else:
-        found = next((b for b in before if b.lower() == said.lower()), None)
-        if found is None and not re.fullmatch(r"[A-Za-z]{1,3}\d+", said) and not re.match(r"\s*[：:]", rest):
-            return action, None  # 接 3 通電話
-    if found is None:
-        bad.append(f"{where}：要接的「{said}」不是前面的鏡號")
-    elif end is None and said in ("上一鏡", "前一鏡"):
-        bad.append(f"{where}：動作要接上一鏡時，請寫成「接 {found}：動作」")
-    return rest[end.end():] if end else rest, found
+    last = r"[上前]一?個?鏡頭?"
+    other = "|".join([last] + [rf"(?<![A-Za-z0-9]){re.escape(b)}(?![A-Za-z0-9])" for b in before if not b.isdigit()])
+    m = re.match(rf"[*「『（(]*\s*[緊承延]?[接續][續著]?\s*({last}|(?:鏡頭?\s*)?[A-Za-z0-9]+)", action)
+    found, rest = None, action
+    if m:
+        said, rest = re.sub(r"^鏡頭?\s*", "", m[1]), action[m.end():]
+        previous = re.fullmatch(last, said)
+        found = (before[-1] if before else None) if previous else next((b for b in before if b.lower() == said.lower()), None)
+        end = re.match(r"\s*[：:，,。」』）)*]+[：:，,、\s*]*|\s+(?![的、和與])|$", rest)
+        if said.isdigit() and not re.match(r"\s*[：:]", rest) or \
+                found is None and not previous and not re.fullmatch(r"[A-Za-z]{1,3}\d+", said) and not re.match(r"\s*[：:]", rest):
+            found, rest = None, action  # 接 3 通電話
+        elif found is None:
+            bad.append(f"{where}：要接的「{said}」不是前面的鏡號")
+            return rest, None
+        elif end is None:
+            bad.append(f"{where}：動作要接上一鏡時，請寫成「接 {found}：動作」")
+            return rest, found
+        else:
+            rest = rest[end.end():]
+    if odd := re.search(other, rest, re.I):
+        bad.append(f"{where}：畫面動作提到「{odd[0]}」，影片模型看不到別的鏡頭。要接著拍，請在最前面寫「接 "
+                   f"{before[-1] if before else 'S01'}：」；不是的話，請直接寫這一鏡看得到什麼")
+    return rest, found
 
 
 def _shot(row: dict[str, str], where: str, people: dict, places: dict, texts: dict, dubbed: bool,
@@ -411,7 +442,7 @@ def _shot(row: dict[str, str], where: str, people: dict, places: dict, texts: di
     # ... or somebody who isn't in the cast: a short name and a colon after the end of a sentence
     other = rf"[\s！。？!?…；;~～」]\s*([^\s\d：:，。！？!?、；;]{{1,8}})\s*(?:OS|VO)?\s*(?:[〔（(][^〕）)]*[〕）)])?\s*{COLON}(?!\d)"
     for part in [] if _none(spoken) else re.split(rf"／|<br\s*/?>|/(?=\s*{says})", spoken):
-        m = re.fullmatch(rf"\s*([^〔（(：:]+?)\s*(?:[〔（(](.*?)[〕）)])?\s*{COLON}\s*(.+?)\s*", part)
+        m = re.fullmatch(rf"\s*({names}|[^〔（(：:]+?)\s*(?:[〔（(](.*?)[〕）)])?\s*{COLON}\s*(.+?)\s*", part)
         if not m:
             bad.append(f"{where}：台詞要寫成「角色〔語氣〕：內容」，兩個人之間用「／」隔開")
             continue
@@ -425,7 +456,7 @@ def _shot(row: dict[str, str], where: str, people: dict, places: dict, texts: di
         if odd := re.search(other, m[3], re.I):
             bad.append(f"{where}：「{odd[1]}：」看起來是另一個人說話，中間要用「／」隔開；是同一句話就不要用冒號")
             continue
-        if m[2] and not narrator and re.fullmatch(INNER, m[2].strip()):
+        if m[2] and not narrator and re.search(INNER, m[2].strip()):
             bad.append(f"{where}：「{m[2]}」是內心話，嘴巴不會動。請改成「旁白：…」（要配音），或改成小聲說出來")
             continue
         if odd := re.search(r"[（(〔][^）)〕]*[）)〕]", m[3]):

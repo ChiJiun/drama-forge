@@ -138,7 +138,9 @@ class GeminiOmniVideo:
             elif sent and not refused and not isinstance(e, ProviderError):
                 kind, note = ChargedError, "no clear answer, it may have been generated and charged"
             else:
-                kind, note = AccountError if code in {401, 403, 429} else ProviderError, "nothing was generated"
+                offline = not sent and code is None and not isinstance(e, (ProviderError, FileNotFoundError))
+                kind = AccountError if code in {401, 403, 429} or offline else ProviderError
+                note = "nothing was generated"
             raise kind(f"Gemini: {type(e).__name__}: {str(e)[:300]} ({note}; check the usage page before trying again)"
                        if kind is ChargedError else f"Gemini: {type(e).__name__}: {str(e)[:400]} ({note})") from e
         return VideoResult(

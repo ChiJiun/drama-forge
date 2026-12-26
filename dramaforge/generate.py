@@ -185,7 +185,8 @@ def book_sent(project: Project, ep: int, shot: Shot, ledger: Ledger, log) -> boo
                       output=out, seconds=(note.get("request") or {}).get("seconds"),
                       cost_usd=_job_cost(project, note), extra={"error": error, "charged": True})
         f.unlink()
-        log(f"  {shot.id}: {error}. Run `gen` again for a new generation")
+        log(f"  {shot.id}: {error}. " + (f"Its clip is here: look at {out.name} and `select` it"
+                                         if out.exists() else "Run `gen` again for a new generation"))
     return bool(notes)
 
 
