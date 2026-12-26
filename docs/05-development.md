@@ -72,7 +72,7 @@ python -m dramaforge archive myshow             # 過程檔 zip
 
 - Windows 11：全套測試通過；含空白與中文的路徑下，`demo` 用 mock 從 refs 跑到 archive 正常。
 - Seedance：獨立流程，用 `workflow` 指令和 Flow 交替；有額度就用、沒有就停。用假的 HTTP 回應測過，**還沒用真的 FAL_KEY 驗證**。
-  `gen` 執行中改了 `project.json`（切流程、調預算），做完手上這一鏡就整個停下，不帶 `-e` 時也不會再做下一集；
+  `gen` 執行中改了 `project.json`（切流程、調預算）或 `bible.json`，做完手上這一鏡就整個停下，不帶 `-e` 時也不會再做下一集；
   自動重試途中使用者已手動選片，就不再付費重試；送出結果不明時，第一次就停下整批。
 - `reels15`、`reels15b` 的影片檔不在 git 裡，新 clone 要先把原機器的 `takes/` 複製過來才能 `build`。
 

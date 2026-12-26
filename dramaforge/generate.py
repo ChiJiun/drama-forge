@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 from contextlib import contextmanager
 from dataclasses import asdict, fields
 from pathlib import Path
@@ -19,7 +20,7 @@ from .prompts import build_request
 from .providers import video_provider
 from .providers.base import AccountError, NotReady, ProviderError, SubmitUnclear, VideoRequest, VideoResult, \
     resolution_lines
-from .providers.fal_seedance import MAX_COLLECTS, job_path, read_job, write_job
+from .providers.fal_seedance import MAX_COLLECTS, job_blocked, job_path, read_job, write_job
 from .providers.flow_handoff import VIDEO_EXT
 from .router import Choice, choose
 from .schema import Episode, Shot
@@ -220,10 +221,18 @@ class _Live:
         self.sync()
 
     def _read(self) -> dict:
-        try:
-            now = self.project.load_episode(self.ep.number)
-        except (OSError, ValueError, KeyError, TypeError) as e:  # half edited: neither spend nor overwrite it
-            raise ProviderError(f"can't read ep{self.ep.number:02d}'s shot list, fix it and run `gen` again: {e}") from e
+        for left in (2, 1, 0):
+            try:
+                now = self.project.load_episode(self.ep.number)
+                break
+            except (OSError, ValueError, KeyError, TypeError) as e:  # half edited: neither spend nor overwrite it
+                if not left:
+                    raise ProviderError(f"can't read ep{self.ep.number:02d}'s shot list, fix it and run `gen` again: {e}") from e
+                time.sleep(0.2)  # another program may be in the middle of saving it
+        twice = sorted({s.id for s in now.shots if sum(x.id == s.id for x in now.shots) > 1})
+        if twice:  # takes and edits are kept by shot id, so going on would drop one of them
+            raise ProviderError(f"ep{self.ep.number:02d} has more than one shot called {', '.join(twice)}; "
+                                "rename one and run `gen` again")
         return {"head": {f.name: getattr(now, f.name) for f in fields(now) if f.name != "shots"},
                 "shots": {s.id: asdict(s) for s in now.shots}, "objects": now.shots}
 
@@ -249,7 +258,15 @@ class _Live:
         self.known = self._read()
 
     def settings_changed(self) -> bool:
-        return self.project.p("project.json").read_bytes() != self.project.settings
+        return self.project.read_settings(self.project.root) != self.project.settings
+
+
+def _stale(project: Project, ep: Episode, shot: Shot, req: VideoRequest) -> bool:
+    """The shot was taken out of the episode, or the shot it goes on from has another pick now."""
+    if not any(s is shot for s in ep.shots):
+        return True
+    cont = _continuity_path(project, ep, shot)
+    return bool(shot.continue_from) and (cont is None or cont[0].name != re.split(r"[\\/]", req.first_frame or "")[-1])
 
 
 def _content(shot: Shot) -> dict:
@@ -260,15 +277,21 @@ def _file_take(project: Project, live: _Live, shot: Shot, provider: str, req: Vi
                cost: float | None, ledger: Ledger, log, *, over: str | None = None, outdated: bool = False) -> bool:
     """Review a new take, write its sidecar and ledger row, select it if it is good.
 
-    Only then is its paid job closed, so an error anywhere in here means "do this again",
+    What it cost is written down first, whatever happens next. The shot list is read again after
+    the review, right before it is saved: the review takes long enough for someone to pick a take.
+    Only at the end is the paid job closed, so an error anywhere in here means "do this again",
     never "buy it again". Safe to repeat. Returns whether the take passed the review.
     `over`: the pick this take may replace; one made in the meantime stays."""
     ep = live.ep
     was = _content(shot)
-    live.sync()
-    if _content(shot) != was:
-        outdated = True
-    issues, warnings = review_take(res.path, shot)
+    only_copy = provider != "flow" and not job_path(res.path).exists()  # nothing to collect it again from
+    broken = None
+    try:
+        issues, warnings = review_take(res.path, shot)
+    except (MediaError, OSError) as e:
+        if not only_copy:
+            raise
+        broken, issues, warnings = e, [f"could not be reviewed: {e}"[:300]], []
     if issues and issues[0].startswith("unreadable") and _download_again(res.path):
         raise NotReady(f"{res.path.name} arrived damaged; run `gen` again to download it again (no second charge)")
     rid, path = res.raw.get("request_id"), res.path.relative_to(project.root).as_posix()
@@ -287,6 +310,25 @@ def _file_take(project: Project, live: _Live, shot: Shot, provider: str, req: Vi
                       extra={"review": issues, "warnings": warnings, **res.raw})
     notes = issues + [f"warn: {w}" for w in warnings]
     log(f"  {shot.id}: {provider} -> {res.path.name}{' (' + '; '.join(notes) + ')' if notes else ''}")
+    sidecar = {"provider": provider, "model": res.model, "request": asdict(req),
+               "cost_usd": cost, "review": issues, "warnings": warnings, "raw": res.raw}
+
+    def write_sidecar() -> None:
+        res.path.with_suffix(".json").write_text(json.dumps(sidecar, ensure_ascii=False, indent=2) + "\n",
+                                                 encoding="utf-8")
+
+    if broken:  # a fault on this machine: don't buy a second one because of it
+        write_sidecar()
+        raise broken
+    try:
+        live.sync()
+    except ProviderError:
+        if only_copy:
+            write_sidecar()
+            log(f"  {shot.id}: {res.path.name} is kept; `select` it once the shot list is fixed")
+        raise
+    if _content(shot) != was or _stale(project, ep, shot, req):
+        outdated = True
     replace = shot.selected_take is not None and shot.selected_take in (over, req.replaces)
     if outdated:
         log(f"  {shot.id}: {res.path.name} was made from earlier settings; kept but not selected (`select` to use it)")
@@ -295,10 +337,7 @@ def _file_take(project: Project, live: _Live, shot: Shot, provider: str, req: Vi
             shot.trim_start = 0.0
         shot.selected_take = path
         live.save()
-    sidecar = {"provider": provider, "model": res.model, "request": asdict(req),
-               "cost_usd": cost, "review": issues, "warnings": warnings, "raw": res.raw}
-    res.path.with_suffix(".json").write_text(json.dumps(sidecar, ensure_ascii=False, indent=2) + "\n",
-                                             encoding="utf-8")
+    write_sidecar()
     job_path(res.path).unlink(missing_ok=True)
     return not issues
 
@@ -413,8 +452,9 @@ def generate_shot(project: Project, live: _Live, shot: Shot, *, resolution: str,
     if job is not None:
         made = collect_open_job(project, live, shot, *job, resolution=resolution, ledger=ledger,
                                 reselect=reselect, log=log)
-        # still open: only a free workflow (Flow) may go on, and only if the shot needs it
-        if open_job(project, ep.number, shot) is None or choice.provider is None or choice.paid \
+        # a free workflow (Flow) may go on only if the paid clip can't be had and the shot needs one
+        job = open_job(project, ep.number, shot)
+        if job is None or not job_blocked(*job) or choice.provider is None or choice.paid \
                 or (shot.selected_take and not reselect):
             return made
     if choice.provider is None:
@@ -464,7 +504,7 @@ def generate_shot(project: Project, live: _Live, shot: Shot, *, resolution: str,
             return made
         made.append(res.path)
         live.sync()  # the review took a while too
-        if _content(shot) != was or live.settings_changed():
+        if _content(shot) != was or live.settings_changed() or _stale(project, ep, shot, req):
             return made  # the shot or the settings are not what this run started with
         ours = res.path.relative_to(project.root).as_posix() if ok else None
         picked = picked or shot.selected_take not in (None, before, ours)
@@ -479,7 +519,7 @@ def generate_shot(project: Project, live: _Live, shot: Shot, *, resolution: str,
 def generate_episode(project: Project, ep: Episode, *, resolution: str, takes: int,
                      only: list[str] | None = None, force: bool = False, reload: bool = False, log=print) -> bool:
     """`reload`: `ep` was loaded before we had the lock, so take everything from its file again.
-    Returns False if project.json changed: `project` is out of date and nothing more may be made with it."""
+    Returns False if project.json or bible.json changed: `project` is out of date and nothing more may be made with it."""
     ledger = Ledger(project.root)
     with _only_one_gen(project):
         live = _Live(project, ep, reload)
@@ -498,5 +538,5 @@ def generate_episode(project: Project, ep: Episode, *, resolution: str, takes: i
         else:
             if not live.settings_changed():  # it may have changed during the last shot
                 return True
-        log("  project.json was changed while running: stopped here, run `gen` again to go on")
+        log("  project.json or bible.json was changed while running: stopped here, run `gen` again to go on")
         return False

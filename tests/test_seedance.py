@@ -24,8 +24,9 @@ from dramaforge.media import MediaError
 from dramaforge.next_step import next_steps
 from dramaforge.project import Project
 from dramaforge.providers import fal_seedance, video_provider
-from dramaforge.providers.base import AccountError, NotReady, ProviderError, VideoRequest
+from dramaforge.providers.base import AccountError, NotReady, ProviderError, VideoRequest, VideoResult
 from dramaforge.providers.fal_seedance import VERSIONS, FalSeedanceVideo, build_call
+from dramaforge.providers.gemini import GeminiOmniVideo
 from dramaforge.providers.mock import MockVideo
 from dramaforge.router import choose
 
@@ -411,7 +412,7 @@ class SeedanceTest(unittest.TestCase):
                     main(["gen", str(root)])
                 self.assertEqual(len(fal.submits), 1)
                 self.assertEqual(self.p.load_episode(1).shots[0].selected_take, "takes/ep01/P01/t01.mp4")
-                self.assertEqual(out.getvalue().count("project.json was changed"), 1)
+                self.assertEqual(out.getvalue().count("was changed while running"), 1)
                 self.assertNotIn("ep02", out.getvalue())
 
     def test_settings_changed_after_loading_are_never_ignored(self):
@@ -437,6 +438,135 @@ class SeedanceTest(unittest.TestCase):
         with fal.patch(), mock.patch("dramaforge.generate.review_take", side_effect=review):
             generate_episode(self.p, self.ep, resolution="360p", takes=takes, only=["P01"], log=QUIET)
         return len(fal.submits), self.p.load_episode(1).shots[0].selected_take
+
+    # ---- the project changes while `gen` works
+    def reviewing(self, change, *results):
+        """review_take that lets `change()` happen while the first take is looked at."""
+        left, seen = list(results), []
+
+        def review(path, shot):
+            if not seen:
+                change()
+            seen.append(path)
+            return left.pop(0) if left else ([], [])
+        return mock.patch("dramaforge.generate.review_take", side_effect=review)
+
+    def saved(self, change):
+        ep = self.p.load_episode(1)
+        change(ep)
+        self.p.save_episode(ep)
+
+    def test_pick_and_edits_made_during_the_review_win(self):
+        fal = FakeFal(self.clip())
+        (self.p.takes_dir(1, "P01") / "t07.mp4").write_bytes(fal.clip)
+
+        def change():
+            with contextlib.redirect_stdout(io.StringIO()):
+                main(["select", str(self.p.root), "-e", "1", "P01", "t07", "--trim", "0.3"])
+            self.saved(lambda ep: setattr(ep.shots[2], "action", "NEW ACTION"))
+        with fal.patch(), self.reviewing(change):
+            self.gen("P01")
+        now = self.p.load_episode(1).shots
+        self.assertEqual((now[0].selected_take, now[0].trim_start), ("takes/ep01/P01/t07.mp4", 0.3))
+        self.assertEqual(now[2].action, "NEW ACTION")
+
+    def test_edit_during_flow_filing_wins(self):
+        self.p.config.video_providers = ["flow"]
+        self.gen("P01")
+        self.p.p("handoff", "inbox", "ep01_P01_t01.mp4").write_bytes(self.clip())
+        with self.reviewing(lambda: self.saved(lambda ep: setattr(ep.shots[2], "action", "NEW ACTION"))):
+            self.gen("P01")
+        now = self.p.load_episode(1).shots
+        self.assertEqual((now[0].selected_take, now[2].action), ("takes/ep01/P01/t01.mp4", "NEW ACTION"))
+
+    def test_no_paid_retry_for_a_shot_that_was_taken_out(self):
+        fal = FakeFal(self.clip())
+        with fal.patch(), self.reviewing(lambda: self.saved(lambda ep: ep.shots.pop(0)), (["hard cut"], [])):
+            self.gen("P01")
+        self.assertEqual(len(fal.submits), 1)
+        self.assertNotIn("P01", [s.id for s in self.p.load_episode(1).shots])
+
+    def test_new_pick_of_the_shot_before_stops_and_unpicks_the_next(self):
+        clip = self.clip()
+        for name in ("t01.mp4", "t07.mp4"):
+            (self.p.takes_dir(1, "P04") / name).write_bytes(clip)
+
+        def pick(take):
+            def change(ep):
+                next(s for s in ep.shots if s.id == "P04").selected_take = f"takes/ep01/P04/{take}.mp4"
+            self.saved(change)
+        for results in ([(["hard cut"], [])], []):  # failed or good, the take goes on from an old frame
+            fal = FakeFal(clip)
+            pick("t01")
+            self.ep = self.p.load_episode(1)
+            with fal.patch(), self.reviewing(lambda: pick("t07"), *results):
+                self.gen("P05")
+            self.assertEqual(len(fal.submits), 1)
+            self.assertIsNone(next(s for s in self.p.load_episode(1).shots if s.id == "P05").selected_take)
+
+    def test_paid_clip_is_in_the_books_even_if_the_shot_list_breaks(self):
+        """Gemini has no job to collect again, so nothing else would remember the cost."""
+        clip, calls, path = self.clip(), [], self.p.episode_path(1)
+        good = path.read_text(encoding="utf-8")
+
+        def generate(_, req, out):
+            calls.append(req)
+            out.write_bytes(clip)
+            path.write_text(good[:-20], encoding="utf-8")
+            return VideoResult(path=out, model="m", seconds=req.seconds, cost_usd=1.0)
+        self.p.config.video_providers = ["gemini-omni"]
+        with mock.patch.multiple(GeminiOmniVideo, available=lambda _: True, generate=generate):
+            with self.assertRaisesRegex(ProviderError, "can't read"):
+                self.gen("P01")
+            self.assertEqual(Ledger(self.p.root).total_cost(), 1.0)
+            path.write_text(good, encoding="utf-8")
+            self.assertTrue(self.p.p("takes", "ep01", "P01", "t01.json").exists())
+            self.assertNotIn("P01", next_steps(self.p)[0].command)  # a person looks before it is bought again
+        self.assertEqual(len(calls), 1)
+
+    def test_paid_clip_is_in_the_books_even_if_it_cannot_be_reviewed(self):
+        def generate(_, req, out):
+            out.write_bytes(b"clip")
+            return VideoResult(path=out, model="m", seconds=req.seconds, cost_usd=1.0)
+        self.p.config.video_providers = ["gemini-omni"]
+        with mock.patch.multiple(GeminiOmniVideo, available=lambda _: True, generate=generate), \
+                mock.patch("dramaforge.generate.review_take", side_effect=OSError("disk")), self.assertRaises(OSError):
+            self.gen("P01")
+        self.assertEqual(Ledger(self.p.root).total_cost(), 1.0)
+        self.assertIsNone(self.ep.shots[0].selected_take)
+
+    def test_two_shots_with_one_name_stop_gen_and_lose_nothing(self):
+        self.saved(lambda ep: setattr(ep.shots[1], "id", "P01"))
+        before = self.p.episode_path(1).read_bytes()
+        fal = FakeFal()
+        with fal.patch(), self.assertRaisesRegex(ProviderError, "more than one shot called P01"):
+            generate_episode(self.p, self.p.load_episode(1), resolution="360p", takes=1, log=QUIET)
+        self.assertEqual((fal.submits, self.p.episode_path(1).read_bytes()), ([], before))
+
+    def test_new_character_description_stops_a_running_gen(self):
+        fal, bible = FakeFal(self.clip()), self.p.p("bible.json")
+        with fal.patch(), self.reviewing(lambda: bible.write_bytes(bible.read_bytes() + b"\n")):
+            self.gen("P01", "P02")
+        self.assertEqual(len(fal.submits), 1)
+
+    def test_one_failed_download_does_not_send_a_paid_shot_to_flow(self):
+        fal = FakeFal(self.clip())
+        fal.download_error = TimeoutError("slow")
+        with fal.patch():
+            self.p.config.video_providers = ["flow"]
+            self.gen("P01")  # a card from before the switch
+            self.p.config.video_providers = ["seedance-fal"]
+            self.gen("P01")
+            self.p.config.video_providers = ["flow"]
+            for _ in range(2):
+                step = next_steps(self.p)[0]
+                self.assertEqual((step.kind, step.command.split()[-1]), ("run", "P01"))
+                self.assertEqual(todo(load_cards(self.p)), [])
+                self.gen("P01")
+            fal.download_error = None
+            self.gen("P01")
+        self.assertEqual(self.p.load_episode(1).shots[0].selected_take, "takes/ep01/P01/t02.mp4")
+        self.assertEqual(len(fal.submits), 1)
 
     def test_no_paid_retry_once_the_user_picked_a_take(self):
         self.assertEqual(self.p.config.auto_retry, 1)
