@@ -19,7 +19,7 @@ license: MIT
 2. **排秒數**：先放台詞（字數 ÷ 4.5，再加 1 秒左右的反應），再放動作，最後補反應鏡頭。整集 86–94 秒最穩，一定要在 81–99 秒。
 3. **逐鏡寫**：一鏡一個動作，寫「開始的樣子 → 動作 → 停在哪裡」。
 4. **接戲**：檢查相鄰兩鏡的站位、手上的東西、服裝和光線。動作要連著時寫「接 S03：」。
-5. **匯入**：`python -m dramaforge import 新資料夾 分鏡.md`。有錯會指出是哪一鏡，改到通過。
+5. **匯入**：`python -m dramaforge import 新資料夾 分鏡.md`。欄名、標題和表格欄位要和範本一模一樣，看不懂的地方會報錯，指出是哪一格，改到通過。
 6. **潤飾**：照 [references/shot-prompts.md](references/shot-prompts.md) 改 `episodes/epNN.shots.json` 的 `action`、`camera`、`sfx`，不動台詞。改完跑 `validate`。
 
 ## 怎麼切
