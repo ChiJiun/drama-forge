@@ -2,6 +2,7 @@
 
   dramaforge next PROJECT [-e 1]               what to do next (the agent loop's single entry point)
   dramaforge init PROJECT --title 名稱
+  dramaforge import PROJECT 劇本.md             new project from a filled templates/script-template.md
   dramaforge validate PROJECT [-e 1]
   dramaforge providers PROJECT                 which providers are usable right now
   dramaforge workflow PROJECT [flow|seedance]  show or switch the video workflow (or a provider name)
@@ -45,6 +46,7 @@ from .providers import (IMAGE_PROVIDERS, TTS_PROVIDERS, VIDEO_PROVIDERS, image_p
 from .providers.base import ImageRequest, NotReady, ProviderError
 from .router import plan
 from .schema import OutputSpec, SchemaError, validate_episode
+from .script_import import import_script
 
 
 def _eps(project: Project, n: int | None) -> list[int]:
@@ -54,6 +56,17 @@ def _eps(project: Project, n: int | None) -> list[int]:
 def cmd_init(a):
     p = Project.init(a.project, a.title)
     print(f"initialized {p.root}")
+
+
+def cmd_import(a):
+    p, numbers, notes = import_script(a.project, a.script)
+    for n in numbers:
+        ep = p.load_episode(n)
+        print(f"ep{n:02d} {ep.title}: {len(ep.shots)} shots, {ep.duration:.0f}s")
+    print(f"created {p.root}: {len(p.bible.characters)} characters, {len(p.bible.locations)} locations, "
+          f"video: {p.config.video_providers[0]}")
+    for note in notes:
+        print("  ~", note)
 
 
 def cmd_validate(a):
@@ -350,6 +363,7 @@ def main(argv: list[str] | None = None) -> None:
         return sp
 
     sp = add("init", cmd_init); sp.add_argument("--title", required=True)
+    add("import", cmd_import).add_argument("script")
     add("validate", cmd_validate, ep=True)
     add("workflow", cmd_workflow).add_argument("name", nargs="?")
     add("providers", cmd_providers)
