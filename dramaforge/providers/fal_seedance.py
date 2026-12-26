@@ -174,6 +174,7 @@ class FalSeedanceVideo:
                "sent_prompt": body["prompt"],
                "sent_refs": frames if req.first_frame else req.ref_images[: len(body.get("image_urls", []))]}
         write_job(job_file, job)
+        sub = {}
         try:
             sub = self._req(f"{QUEUE}/{model}", body)
             job.update({k: sub[k] for k in ("request_id", "status_url", "response_url")})
@@ -187,7 +188,8 @@ class FalSeedanceVideo:
                 if not isinstance(e, urllib.error.HTTPError) or e.code == 429:
                     raise AccountError(f"can't reach fal or it is refusing requests for now, nothing was sent: {e}") from e
                 raise ProviderError(f"fal did not take the request: {e} {detail}") from e
-            raise SubmitUnclear(self._stuck_message(job_file, f"no clear answer from fal ({e!r})")) from e
+            raise SubmitUnclear(self._stuck_message(job_file, f"no clear answer from fal ({e!r})"
+                                                    + (f", request {sub['request_id']}" if sub.get("request_id") else ""))) from e
         return self.collect(out)
 
     @staticmethod

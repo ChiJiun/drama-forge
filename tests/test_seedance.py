@@ -29,6 +29,7 @@ from dramaforge.providers.fal_seedance import VERSIONS, FalSeedanceVideo, build_
 from dramaforge.providers.gemini import GeminiOmniVideo
 from dramaforge.providers.mock import MockVideo
 from dramaforge.router import choose
+from dramaforge.schema import SchemaError
 
 POC = Path(__file__).resolve().parents[1] / "examples" / "poc"
 QUIET = lambda *_: None  # noqa: E731
@@ -567,6 +568,58 @@ class SeedanceTest(unittest.TestCase):
             self.gen("P01")
         self.assertEqual(self.p.load_episode(1).shots[0].selected_take, "takes/ep01/P01/t02.mp4")
         self.assertEqual(len(fal.submits), 1)
+
+    def test_a_forced_run_that_stops_says_what_is_left(self):
+        fal, said = FakeFal(self.clip()), []
+        refused = urllib.error.HTTPError(Q, 403, "no balance", {}, io.BytesIO(b""))
+        real = fal.req
+
+        def req(url, body=None):
+            if body is not None and len(fal.submits) == 1:
+                raise refused
+            return real(url, body)
+        fal.req = req
+        with fal.patch(), self.assertRaises(AccountError):
+            generate_episode(self.p, self.ep, resolution="360p", takes=1, only=["P01", "P02", "P03"], force=True,
+                             log=said.append)
+        self.assertIn("`-e 1 --shots P02,P03`", said[-1])  # P01 is made and paid for
+
+    def test_copied_episode_file_never_overwrites_the_first(self):
+        shutil.copyfile(self.p.episode_path(1), self.p.episode_path(2))
+        with self.assertRaisesRegex(SchemaError, "it must be 2"):
+            self.p.load_episode(2)
+
+    def test_paid_job_of_a_renamed_shot_is_mentioned(self):
+        fal = FakeFal(self.clip())
+        fal.download_error = TimeoutError("slow")
+        with fal.patch():
+            self.gen("P01")
+        self.saved(lambda ep: setattr(ep.shots[0], "id", "P01b"))
+        self.assertIn("P01 left the shot list", next_steps(self.p)[0].what)
+
+    def test_request_id_is_told_when_the_job_file_cannot_be_written(self):
+        fal, real, calls = FakeFal(), fal_seedance.write_job, []
+
+        def write(path, job):
+            calls.append(1)
+            if len(calls) == 2:
+                raise PermissionError("locked")
+            real(path, job)
+        with fal.patch(), mock.patch.object(fal_seedance, "write_job", write), \
+                self.assertRaisesRegex(ProviderError, "request r1-"):
+            self.gen("P01")
+
+    def test_pick_made_while_fit_works_is_kept(self):
+        def fit(project, ep):
+            self.saved(lambda ep: setattr(ep.shots[0], "selected_take", "takes/ep01/P01/t01.mp4"))
+            old = ep.shots[1].duration
+            ep.shots[1].duration = old + 1
+            return [(ep.shots[1].id, old, old + 1)]
+        before = self.ep.shots[1].duration
+        with mock.patch("dramaforge.cli.fit_durations", fit), contextlib.redirect_stdout(io.StringIO()):
+            main(["fit", str(self.p.root), "-e", "1", "--apply"])
+        now = self.p.load_episode(1).shots
+        self.assertEqual((now[0].selected_take, now[1].duration), ("takes/ep01/P01/t01.mp4", before + 1))
 
     def test_no_paid_retry_once_the_user_picked_a_take(self):
         self.assertEqual(self.p.config.auto_retry, 1)

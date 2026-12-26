@@ -164,7 +164,10 @@ def cmd_fit(a):
           + ("" if spec.min_seconds <= ep.duration <= spec.max_seconds
              else f"  (outside {spec.min_seconds}-{spec.max_seconds}s: trim silent shots)"))
     if a.apply and changed:
-        p.save_episode(ep)
+        now = p.load_episode(a.episode)  # making the voices takes a while: keep picks and edits made meanwhile
+        for s in now.shots:
+            s.duration = next((new for sid, old, new in changed if sid == s.id and old == s.duration), s.duration)
+        p.save_episode(now)
         print("  saved; regenerate shots whose takes are now too short (`gen` re-reviews them)")
     elif changed:
         print("  dry run; add --apply to save")

@@ -116,6 +116,9 @@ def _gen_step(project: Project, n: int, shots: list) -> Step:
                     f"dramaforge gen {P} -e {n} --shots {','.join(same)}")
     command = f"dramaforge gen {P} -e {n}" + (" --shots " + ",".join(s.id for s in doable) if held else "")
     what = f"ep{n:02d}: generate {len(doable)} shots ({', '.join(s.id for s in doable[:6])}{'…' if len(doable) > 6 else ''})"
+    known = {s.id for s in project.load_episode(n).shots}
+    if lost := sorted({f.parent.name for f in project.p("takes", f"ep{n:02d}").glob("*/.t*.fal-job")} - known):
+        what += f". Note: {', '.join(lost)} left the shot list with a paid clip not collected; name it that again to get it"
     paid = [choices[s.id] for s in doable if choices[s.id].paid]
     if not paid:
         return Step("run", what, command)

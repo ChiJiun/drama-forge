@@ -553,20 +553,35 @@ def generate_episode(project: Project, ep: Episode, *, resolution: str, takes: i
     ledger = Ledger(project.root)
     with _only_one_gen(project):
         live = _Live(project, ep, reload)
-        for shot_id in [s.id for s in ep.shots]:
+        left = [s.id for s in ep.shots if not only or s.id in only]
+        started = len(left)
+
+        def rest() -> None:
+            if force and 0 < len(left) < started:  # the same command would pay for the finished ones again
+                log(f"  not made again yet: {', '.join(left)}; to go on, use the same command with "
+                    f"`-e {ep.number} --shots {','.join(left)}`")
+        while left:
             live.sync()
             if live.settings_changed():
                 break
-            shot = next((s for s in ep.shots if s.id == shot_id), None)
-            if shot is None or (only and shot.id not in only):
+            shot = next((s for s in ep.shots if s.id == left[0]), None)
+            if shot is None:
+                left.pop(0)
                 continue
             if shot.selected_take and not force and open_job(project, ep.number, shot) is None \
                     and not flow_clips(project, ep.number, shot) and not sent_notes(project, ep.number, shot):
+                left.pop(0)
                 continue
-            generate_shot(project, live, shot, resolution=resolution, takes=takes, ledger=ledger,
-                          reselect=force, log=log)
+            try:
+                generate_shot(project, live, shot, resolution=resolution, takes=takes, ledger=ledger,
+                              reselect=force, log=log)
+            except ProviderError:
+                rest()
+                raise
+            left.pop(0)
         else:
             if not live.settings_changed():  # it may have changed during the last shot
                 return True
         log("  project.json or bible.json was changed while running: stopped here, run `gen` again to go on")
+        rest()
         return False

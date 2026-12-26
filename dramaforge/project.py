@@ -18,7 +18,7 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
-from .schema import Bible, Episode, ProjectConfig, load_json, to_json
+from .schema import Bible, Episode, ProjectConfig, SchemaError, load_json, to_json
 
 SUBDIRS = ["refs", "episodes", "takes", "audio", "build", "out", "handoff/inbox", "log"]
 
@@ -84,7 +84,10 @@ class Project:
         return out
 
     def load_episode(self, n: int) -> Episode:
-        return Episode.from_dict(load_json(self.episode_path(n)))
+        ep = Episode.from_dict(load_json(self.episode_path(n)))
+        if ep.number != n:  # e.g. a copied file: it would be saved over the other episode
+            raise SchemaError(f"{self.episode_path(n).name} says \"number\": {ep.number}, it must be {n}")
+        return ep
 
     def save_episode(self, ep: Episode) -> None:
         self.episode_path(ep.number).write_text(to_json(ep), encoding="utf-8")
