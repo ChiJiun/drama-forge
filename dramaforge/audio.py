@@ -42,11 +42,37 @@ def _voice_for(project: Project, speaker: str) -> tuple[str, str]:
     return project.config.tts_providers[0], "narrator"
 
 
+def _voice_line(project: Project, ep: Episode, shot, i: int, ln) -> tuple[str, str, Path, Path, str, bool]:
+    """(provider, voice, wav, its key file, key, already recorded) for line i of a shot."""
+    prov_name, voice = _voice_for(project, ln.speaker)
+    wav = project.audio_dir(ep.number) / f"{shot.id}_L{i + 1:02d}.wav"
+    meta = wav.with_suffix(".txt")
+    key = f"{prov_name}|{voice}|{ln.style}|{ln.text}"
+    return prov_name, voice, wav, meta, key, wav.exists() and meta.exists() and meta.read_text(encoding="utf-8") == key
+
+
+def _voice_order(project: Project, first: str) -> list[str]:
+    return [first] + [p for p in project.config.tts_providers if p != first]
+
+
+def paid_lines(project: Project, ep: Episode) -> list[str]:
+    """The service, once per voice line that still has to be recorded with one that charges."""
+    out = []
+    for shot in ep.shots:
+        for i, ln in enumerate(sorted(shot.lines, key=lambda ln: ln.start)):
+            if ln.mode != "vo":
+                continue
+            first, *_, recorded = _voice_line(project, ep, shot, i, ln)
+            maker = next((t for n in _voice_order(project, first) if (t := tts_provider(n)).available()), None)
+            if not recorded and getattr(maker, "paid", False):
+                out.append(maker.name)
+    return out
+
+
 def synthesize_episode(project: Project, ep: Episode, log=print) -> list[Cue]:
     """Create WAVs for `vo` lines (cached by text+voice) and return timed cues."""
     ledger = Ledger(project.root)
     offs = shot_offsets(ep)
-    adir = project.audio_dir(ep.number)
     cues: list[Cue] = []
     for shot in ep.shots:
         shot_end = offs[shot.id] + shot.duration
@@ -55,14 +81,10 @@ def synthesize_episode(project: Project, ep: Episode, log=print) -> list[Cue]:
             start = offs[shot.id] + ln.start
             nxt = offs[shot.id] + lines[i + 1].start if i + 1 < len(lines) else shot_end
             if ln.mode == "vo":
-                prov_name, voice = _voice_for(project, ln.speaker)
-                order = [prov_name] + [p for p in project.config.tts_providers if p != prov_name]
-                wav = adir / f"{shot.id}_L{i + 1:02d}.wav"
-                meta = adir / f"{shot.id}_L{i + 1:02d}.txt"
-                key = f"{prov_name}|{voice}|{ln.style}|{ln.text}"
-                if not (wav.exists() and meta.exists() and meta.read_text(encoding="utf-8") == key):
+                prov_name, voice, wav, meta, key, recorded = _voice_line(project, ep, shot, i, ln)
+                if not recorded:
                     last_err = None
-                    for name in order:
+                    for name in _voice_order(project, prov_name):
                         prov = tts_provider(name)
                         if not prov.available():
                             continue

@@ -156,6 +156,7 @@ class GeminiOmniVideo:
 # ----------------------------------------------------------------------- image
 class GeminiImage:
     name = "gemini-image"
+    paid = True
     model = env("GEMINI_IMAGE_MODEL") or "gemini-2.5-flash-image"
 
     def available(self) -> bool:
@@ -187,6 +188,7 @@ class GeminiImage:
 # ----------------------------------------------------------------------- tts
 class GeminiTTS:
     name = "gemini-tts"
+    paid = True
     model = env("GEMINI_TTS_MODEL") or "gemini-2.5-flash-preview-tts"
 
     def available(self) -> bool:

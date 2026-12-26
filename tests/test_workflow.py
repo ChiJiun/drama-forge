@@ -2,10 +2,12 @@
 import contextlib
 import io
 import json
+import os
 import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from dramaforge.cli import main
 from dramaforge.flow_batch import load_cards, todo
@@ -15,10 +17,11 @@ from dramaforge.media import run, summary
 from dramaforge.next_step import next_steps
 from dramaforge.project import Project
 from dramaforge.providers.base import ProviderError, VideoRequest
+from dramaforge.providers.gemini import GeminiImage, GeminiTTS
 from dramaforge.providers.mock import MockVideo
-from dramaforge.providers.textcard import TextCardVideo, _fit, layout, parse_note
+from dramaforge.providers.textcard import TextCardVideo, _fit, _wrap, layout, parse_note
 from dramaforge.review import failed_looks
-from dramaforge.schema import validate_episode
+from dramaforge.schema import Line, to_json, validate_episode
 
 POC = Path(__file__).resolve().parents[1] / "examples" / "poc"
 QUIET = lambda *_: None
@@ -97,6 +100,32 @@ class WorkflowTest(unittest.TestCase):
             self.assertEqual("".join(rows).replace(" ", ""), line.replace(" ", ""))
             for word in whole:
                 self.assertTrue(any(word in r for r in rows), (word, rows))
+
+    def test_dates_numbers_and_table_notes_keep_their_place(self):
+        for text, whole in (("請於2026年12月31日前到店", "2026年12月31日"), ("明天下午3點30分面試", "3點30分"),
+                            ("電話０９１２３４５６７８請來電", "０９１２３４５６７８"), ("7-ELEVEN門口見面", "7-ELEVEN")):
+            for most in (10, 11, 13):
+                self.assertTrue(any(whole in row for row in _wrap(text, most)), (text, most))
+        rows = layout("紙張", "表格", ["班表", "初一：阿哲", "初二：店長", "請準時上班"]).rows
+        words = [r.split("}")[-1] for r in rows if "\\p1" not in r]
+        self.assertEqual(words, ["班表", "初一", "阿哲", "初二", "店長", "請準時上班"])
+        rows = "\n".join(layout("紙張", "表格", ["班表", "初一：阿哲", "以下未定", "初三：店長"]).rows)
+        self.assertLess(rows.index("以下未定"), rows.index("初三：店長"))
+        sheet = layout("紙張", "表格", ["班表", *(f"{i}號：阿哲" for i in range(1, 13))]).rows[1]
+        self.assertGreater(int(sheet.split("\\pos(90,")[1].split(")")[0]), 60)  # the paper stays in the picture
+        self.assertIsNone(parse_note("TEXT T1 [紙張/印刷] ／"))
+
+    def test_text_card_does_not_go_on_from_the_shot_before(self):
+        self.keep("P01", "P02")
+        self.settings(video_providers=["mock"], image_providers=["mock"])
+        self.pictures()
+        card = self.ep.shots[1]
+        card.kind, card.characters, card.lines, card.notes = "still", [], [], "TEXT T1 [紙張/手寫] 初八"
+        card.continue_from = "P01"
+        self.p.save_episode(self.ep)
+        self.assertIn("nothing to do", self.cli("run"))
+        made = json.loads(self.p.resolve(self.ep.shots[1].selected_take).with_suffix(".json").read_text(encoding="utf-8"))
+        self.assertIsNone(made["request"]["first_frame"])
 
     def test_changed_text_card_is_made_again(self):
         self.settings(visual_review=True)
@@ -204,6 +233,91 @@ class WorkflowTest(unittest.TestCase):
             self.assertTrue(any(n.startswith(f"角色_{c.name}") for n in names), names)
             self.assertIn(c.description, (pack / "素材說明.md").read_text(encoding="utf-8"))
         self.assertIn("帳號B", next_steps(self.p)[0].what)
+
+    def download(self, *cards, sec=5):
+        for name in cards:
+            MockVideo().generate(VideoRequest(1, name, name, sec), self.p.p("handoff", "inbox", f"{name}.mp4"))
+
+    def test_upscale_cards_are_only_for_picked_takes_and_can_be_turned_off(self):
+        self.keep("P01", "P02")
+        self.settings(account="A")
+        self.pictures()
+        self.cli("run")
+        self.download("ep01_P01_t01", "ep01_P02_t01")
+        self.cli("run")
+        self.cli("workflow", "gemini-app", "--account", "G")
+        self.assertRegex(next_steps(self.p)[0].what, "upscale 2 picked clips in Google Flow, account A")
+        self.assertIn("升級卡", self.p.p("handoff", "AGENT_PROMPT.md").read_text(encoding="utf-8"))
+        self.cli("review", "-e", "1", "P01", "fail", "--note", "臉")
+        self.assertEqual([c["card"] for c in todo(load_cards(self.p))], ["up_ep01_P02_t01"])
+        self.settings(flow_upscale=None)
+        self.assertEqual(todo(load_cards(self.p)), [])
+        self.assertRegex(next_steps(self.p)[0].what, "generate 1 shots")
+
+    def test_move_waits_for_the_shot_to_go_on_from(self):
+        self.keep("P04", "P05")
+        self.pictures()
+        self.cli("run")
+        self.download("ep01_P04_t01")
+        self.cli("gen", "-e", "1")
+        self.cli("review", "-e", "1", "P04", "fail", "--note", "臉")
+        self.cli("workflow", "gemini-app")
+        self.assertIn("[browser] generate 1 cards in Gemini app", self.cli("run"))
+        self.assertNotIn("ep01_P05", self.p.p("handoff", "BATCH.md").read_text(encoding="utf-8"))
+
+    def test_gemini_downloads_need_names_and_second_takes_stay_second(self):
+        self.keep("P01", "P02")
+        self.pictures()
+        self.cli("gen", "-e", "1", "--takes", "2")
+        self.download("ep01_P01_t01")
+        self.cli("gen", "-e", "1", "--takes", "2")
+        self.cli("workflow", "gemini-app")
+        cards = {c["card"]: c for c in todo(load_cards(self.p))}
+        self.assertEqual(sorted(cards), ["ep01_P01_t02", "ep01_P02_t01"])
+        self.assertEqual({c["provider"] for c in cards.values()}, {"gemini-app"})
+        self.assertEqual({c.get("replaces") for c in cards.values()}, {None})
+        got = self.tmp / "dl"
+        got.mkdir()
+        MockVideo().generate(VideoRequest(1, "x", "x", 5), got / "download.mp4")
+        self.assertIn("STOPPED", self.cli("flow", "ingest", "--from", str(got)))
+
+    def test_reference_picture_can_be_made_again(self):
+        self.keep("P01")
+        self.pictures()
+        self.cli("run")
+        self.cli("refs", "--force", "--only", "azhe")
+        self.assertEqual([c["card"] for c in todo(load_cards(self.p)) if c["type"] == "image"], ["img_azhe_sheet"])
+        self.assertEqual(len(list(self.p.p("refs", "old").glob("azhe_sheet_*.png"))), 1)
+        run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=red:s=180x320:d=1", "-frames:v", "1",
+             str(self.p.p("handoff", "inbox", "img_azhe_sheet.png"))])
+        self.cli("run")
+        for f in self.p.p("handoff", "assets").rglob("reference_azhe_sheet.png"):  # the open video card shows the new one
+            self.assertEqual(f.read_bytes(), self.p.p("refs", "azhe_sheet.png").read_bytes())
+
+    def test_paid_pictures_and_voices_ask_first(self):
+        self.keep("P01", "P02")
+        self.settings(video_providers=["mock"], image_providers=["gemini-image"], tts_providers=["gemini-tts"])
+        for c in self.p.bible.characters:
+            c.voice = {"provider": "gemini-tts", "voice": "Kore"}
+        self.p.p("bible.json").write_text(to_json(self.p.bible), encoding="utf-8")
+        self.ep.shots[0].lines = [Line(self.p.bible.characters[0].id, "好", 0.3, "vo")]
+        self.p.save_episode(self.ep)
+        paid = mock.Mock(side_effect=AssertionError("paid"))
+        with mock.patch.multiple(GeminiImage, available=lambda s: True, generate=paid), \
+                mock.patch.multiple(GeminiTTS, available=lambda s: True, synthesize=paid):
+            self.assertIn("[human] 3 reference images are missing and gemini-image charges", self.cli("run"))
+            self.pictures()
+            self.assertRegex(self.cli("run"), r"\[human\] .*1 voice lines with gemini-tts")
+
+    def test_storyboard_page_is_made_again_when_a_character_changes(self):
+        self.keep("P01")
+        self.settings(video_providers=["mock"], confirm_storyboard=True)
+        self.pictures()
+        self.cli("run")
+        self.assertEqual(next_steps(self.p)[0].kind, "human")
+        board = self.p.p("out", "ep01_board.html")
+        os.utime(board, (board.stat().st_atime, self.p.p("bible.json").stat().st_mtime - 5))
+        self.assertIn("storyboard page", next_steps(self.p)[0].what)
 
     def test_image_cards_move_too(self):
         self.cli("refs")

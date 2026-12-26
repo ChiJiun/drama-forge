@@ -137,7 +137,7 @@ def review_take(path: Path, shot: Shot) -> tuple[list[str], list[str]]:
 
 
 def _continuity_path(project: Project, ep: Episode, shot: Shot) -> tuple[Path, Shot] | None:
-    if not shot.continue_from:
+    if not shot.continue_from or shot.kind == "still":  # writing has no frame to go on from
         return None
     prev = next((s for s in ep.shots if s.id == shot.continue_from), None)
     if prev is None or not prev.selected_take:
@@ -422,7 +422,7 @@ def generate_shot(project: Project, live: _Live, shot: Shot, *, resolution: str,
         log(f"  {shot.id}: stopped, the workflow in use can't do this shot -> {'; '.join(choice.reasons)}")
         return made
     cont = continuity_frame(project, ep, shot)
-    if shot.continue_from and cont is None:
+    if shot.continue_from and shot.kind != "still" and cont is None:
         log(f"  {shot.id}: waiting for {shot.continue_from} to have a selected take (continue_from)")
         return made
     if choice.paid:

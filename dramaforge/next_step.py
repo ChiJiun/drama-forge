@@ -16,11 +16,13 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
-from .flow_batch import _parse_video_card, current_tool, load_cards, needs_names, todo
+from .audio import paid_lines
+from .flow_batch import card_shot, cards_to_move, current_tool, flow_wanted, load_cards, needs_names, todo
 from .generate import committed_cost, open_job
 from .ledger import Ledger
 from .lint import lint_episode
 from .project import Project
+from .providers import image_provider
 from .providers.base import env
 from .providers.flow_handoff import HANDOFF
 from .providers.fal_seedance import job_blocked, job_stuck
@@ -39,49 +41,12 @@ class Step:
         return f"[{self.kind}] {self.what}" + (f"\n    $ {self.command}" if self.command else "")
 
 
-def _card_shot(project: Project, card: dict) -> tuple[int, Shot | None]:
-    ep, shot_id, _ = _parse_video_card(card["card"])
-    n = int(ep[2:])
-    if n not in project.episodes():
-        return n, None
-    return n, next((s for s in project.load_episode(n).shots if s.id == shot_id), None)
-
-
-def _flow_wanted(project: Project, card: dict) -> bool:
-    """False for cards left over from before the project (or that shot) moved to another tool."""
-    if card["type"] == "image":
-        return card["provider"] == next((n for n in project.config.image_providers if n in HANDOFF), None)
-    if card["type"] == "upscale":
-        return True
-    try:
-        n, shot = _card_shot(project, card)
-        return shot is not None and choose(project, n, shot, project.config.draft_resolution).provider == card["provider"]
-    except SchemaError:  # broken shot list: `validate` reports it, don't hide the card
-        return True
-
-
-def cards_to_move(project: Project) -> dict[int, list[str]]:
-    """{episode: shots} whose open cards were written for another hand-off app than the one in use."""
-    out: dict[int, list[str]] = {}
-    for c in todo(load_cards(project)):
-        if c["type"] != "video":
-            continue
-        try:
-            n, shot = _card_shot(project, c)
-        except SchemaError:
-            continue
-        if shot is not None and shot.id not in out.get(n, []) and not _flow_wanted(project, c) \
-                and choose(project, n, shot, project.config.draft_resolution).provider in HANDOFF:
-            out.setdefault(n, []).append(shot.id)
-    return out
-
-
 def _inbox_steps(project: Project, clips: list[dict]) -> list[Step]:
     """Downloaded Flow clips are filed whichever workflow is in use: they are already made."""
     by_ep: dict[int, list[str]] = {}
     for c in clips:
         try:
-            n, shot = _card_shot(project, c)
+            n, shot = card_shot(project, c)
         except SchemaError:
             continue
         if shot is not None and shot.id not in by_ep.setdefault(n, []):
@@ -167,13 +132,22 @@ def _gen_step(project: Project, n: int, shots: list) -> Step:
     return Step("run", what, command)
 
 
+def _voice_step(project: Project, ep, what: str, command: str) -> Step:
+    """A command that records the voice-over; asks first when a line would be charged for."""
+    lines = paid_lines(project, ep)
+    if not lines:
+        return Step("run", what, command)
+    return Step("human", f"{what}. This records {len(lines)} voice lines with {', '.join(sorted(set(lines)))}, which charges for "
+                "them (budget_usd doesn't cover voices); ask the user, then run", command)
+
+
 def next_steps(project: Project, episode: int | None = None) -> list[Step]:
     P = str(project.root)
     steps: list[Step] = []
     cards = load_cards(project)
-    work = [c for c in todo(cards) if _flow_wanted(project, c)]
+    work = [c for c in todo(cards) if flow_wanted(project, c)]
     inbox = [c for c in cards if c["_in_inbox"] and not c["_done"]
-             and (c["type"] == "video" or _flow_wanted(project, c))]
+             and (c["type"] == "video" or flow_wanted(project, c))]
 
     # 0) anything downloaded but not filed yet
     images = sum(c["type"] == "image" for c in inbox)
@@ -189,9 +163,17 @@ def next_steps(project: Project, episode: int | None = None) -> list[Step]:
                      f"dramaforge gen {P} -e {n} --shots {','.join(ids)} --force")]
     if work:
         credits = sum((c["settings"].get("credits") or 0) for c in work)
-        steps.append(Step("browser", f"generate {len(work)} cards in {HANDOFF[current_tool(project)].tool}"
-                          + (f", account {project.config.account}" if project.config.account else "")
-                          + (f" (~{credits:.0f} credits)" if credits else "") + ", from "
+        ups = [c for c in work if c["type"] == "upscale"]  # only possible where the clip was made
+        jobs = []
+        if len(ups) < len(work):
+            jobs.append(f"generate {len(work) - len(ups)} cards in {HANDOFF[current_tool(project)].tool}"
+                        + (f", account {project.config.account}" if project.config.account else "")
+                        + (f" (~{credits:.0f} credits)" if credits else ""))
+        if ups:
+            where = "/".join(sorted({c.get("account", "") for c in ups} - {""}))
+            jobs.append(f"upscale {len(ups)} picked clips in Google Flow" + (f", account {where}" if where else "")
+                        + " (free; if you can't go back there, set flow_upscale to null in project.json)")
+        steps.append(Step("browser", " and ".join(jobs) + ", from "
                           "handoff/BATCH.md following handoff/AGENT_PROMPT.md, download each result"
                           + (" and rename it to its card name" if needs_names(project, cards) else ""),
                           f"dramaforge flow {P}"))
@@ -204,7 +186,12 @@ def next_steps(project: Project, episode: int | None = None) -> list[Step]:
     missing = [r for c in b.characters for r in c.ref_images if not project.resolve(r).exists()]
     missing += [r for loc in b.locations for r in loc.ref_images if not project.resolve(r).exists()]
     if missing:
-        steps.append(Step("run", f"make {len(missing)} missing reference images", f"dramaforge refs {P}"))
+        maker = next((m for i in project.config.image_providers if (m := image_provider(i, project.root)).available()), None)
+        if getattr(maker, "paid", False):
+            steps.append(Step("human", f"{len(missing)} reference images are missing and {maker.name} charges for each one "
+                              "(budget_usd doesn't cover pictures); ask the user, then run", f"dramaforge refs {P}"))
+        else:
+            steps.append(Step("run", f"make {len(missing)} missing reference images", f"dramaforge refs {P}"))
         return steps
 
     for n in ([episode] if episode else project.episodes()):
@@ -225,12 +212,14 @@ def next_steps(project: Project, episode: int | None = None) -> list[Step]:
                               f"dramaforge gen {P} -e {n} --shots {','.join(gone)} --force"))
             return steps
         if any("run `fit`" in w for w in lint_episode(project, ep)):
-            steps.append(Step("run", f"ep{n:02d}: lengthen shots so lines fit", f"dramaforge fit {P} -e {n} --apply"))
+            steps.append(_voice_step(project, ep, f"ep{n:02d}: lengthen shots so lines fit", f"dramaforge fit {P} -e {n} --apply"))
             return steps
         pending = [s for s in ep.shots if not s.selected_take]
         if pending and project.config.confirm_storyboard and not approved(project, n, "storyboard"):
             board = project.p("out", f"ep{n:02d}_board.html")
-            if not board.exists() or board.stat().st_mtime < project.episode_path(n).stat().st_mtime:
+            shown = [project.episode_path(n), project.p("project.json"), project.p("bible.json"),
+                     *(project.resolve(r) for x in [*b.characters, *b.locations] for r in x.ref_images)]
+            if not board.exists() or board.stat().st_mtime < max(f.stat().st_mtime for f in shown):
                 steps.append(Step("run", f"ep{n:02d}: make the storyboard page", f"dramaforge board {P} -e {n}"))
             else:
                 steps.append(Step("human", f"ep{n:02d}: show the user {board} (characters, locations, every shot); "
@@ -279,8 +268,8 @@ def next_steps(project: Project, episode: int | None = None) -> list[Step]:
         newest = max((project.resolve(s.selected_take).stat().st_mtime for s in ep.shots), default=0)
         newest = max(newest, project.episode_path(n).stat().st_mtime)
         if not out.exists() or out.stat().st_mtime < newest:
-            steps.append(Step("run", f"ep{n:02d}: assemble, subtitle and check the episode",
-                              f"dramaforge build {P} -e {n}"))
+            steps.append(_voice_step(project, ep, f"ep{n:02d}: assemble, subtitle and check the episode",
+                                     f"dramaforge build {P} -e {n}"))
             return steps
         if project.config.confirm_final and not approved(project, n, "final"):
             steps.append(Step("human", f"ep{n:02d}: the user watches {out} from start to end with sound (lines, accent, "

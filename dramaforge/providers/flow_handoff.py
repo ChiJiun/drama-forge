@@ -19,6 +19,7 @@ landscape unless a portrait image is attached.
 """
 from __future__ import annotations
 
+import filecmp
 import json
 import shutil
 import time
@@ -64,7 +65,7 @@ def _copy_assets(root: Path, name: str, items: list[tuple[str, str | None]]) -> 
     for role, p in items:
         if p and Path(p).exists():
             dst = assets / f"{role}_{Path(p).name}"
-            if not dst.exists():
+            if not dst.exists() or not filecmp.cmp(p, dst, shallow=False):  # the sheet was made again
                 shutil.copy2(p, dst)
             files.append({"role": role, "path": dst.relative_to(root).as_posix()})
     return files

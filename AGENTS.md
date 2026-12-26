@@ -87,7 +87,7 @@ dramaforge workflow PROJECT --account 帳號B --credits 1000   # 換 Flow 帳號
 - `.fal-job` 是已付費的工作紀錄，不要自己刪。只換某一鏡就在分鏡填 `provider`。
 - 同一集盡量不混用，臉和色調會跑掉。版本與價格見 `docs/07-seedance.md`。
 - 這裡只管影片。`image_providers`、`tts_providers` 若設成付費服務（gemini、elevenlabs），`refs`、`fit`、`build`
-  會直接花錢，執行前要先問使用者。
+  會直接花錢，而且不算在 `budget_usd` 裡。`run` 會停在 `[human]`；自己下這些指令前要先問使用者。
 
 ## 安全與規則
 
@@ -100,7 +100,7 @@ dramaforge workflow PROJECT --account 帳號B --credits 1000   # 換 Flow 帳號
 接手順序：`docs/05-development.md`（現況與待辦）→ `docs/02-architecture.md`（設計決定）→ 要改的模組。
 
 - 環境：Python 3.10+（執行期只用標準函式庫）、PATH 上有 ffmpeg / ffprobe（含 libass、libx264）、Noto Sans TC。
-- 測試：`python -m unittest discover -s tests`，約 2–3 分鐘，不需要金鑰、不花錢。沒有 ffmpeg 時大部分測試會失敗。
+- 測試：`python -m unittest discover -s tests`，約 5–9 分鐘，不需要金鑰、不花錢。沒有 ffmpeg 時大部分測試會失敗。
 - 測試不可以打真的付費 API；要用真金鑰試，先取得使用者同意，而且只試一鏡。
 - 生成的影音不在 git 裡。新 clone 的專案若分鏡已有 `selected_take`，`next` 會提示檔案不在這台機器。
 - 寫進專案檔的路徑用相對路徑加 `as_posix()`，Windows 和 Linux 的 agent 才能接手同一個專案。

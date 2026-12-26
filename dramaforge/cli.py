@@ -31,6 +31,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import time
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -38,12 +39,12 @@ from pathlib import Path
 from .assemble import assemble_episode, check_spec
 from .audio import fit_durations
 from .board import build_board
-from .flow_batch import flow_status, ingest, load_cards, make_upscale_cards, move_cards, todo
+from .flow_batch import cards_to_move, flow_status, ingest, load_cards, make_upscale_cards, move_cards, todo
 from .lint import lint_episode
 from .generate import committed_cost, existing_takes, generate_episode
 from .ledger import Ledger
 from .poc import poc_report
-from .next_step import cards_to_move, next_steps
+from .next_step import next_steps
 from .media import MediaError
 from .project import Project
 from .providers import (IMAGE_PROVIDERS, TTS_PROVIDERS, VIDEO_PROVIDERS, image_provider,
@@ -52,7 +53,7 @@ from .providers.base import ImageRequest, NotReady, ProviderError
 from .providers.flow_handoff import HANDOFF
 from .review import approve, expected, not_looked_at, record_look, sheet
 from .router import plan
-from .schema import OutputSpec, SchemaError, validate_episode
+from .schema import OutputSpec, SchemaError, load_json, validate_episode
 from .script_import import import_script
 
 
@@ -131,6 +132,7 @@ def cmd_workflow(a):
 def _move(p: Project, name: str) -> None:
     """Take the open cards along. Costs nothing: it only writes cards."""
     move_cards(p)
+    was = {c["card"]: {k: c.get(k) for k in ("replaces", "takes")} for c in todo(load_cards(p)) if c["type"] == "video"}
     if name not in HANDOFF:
         kept = [c["card"] for c in todo(load_cards(p)) if c["type"] == "video" and c.get("replaces")]
         print("finished takes stay in takes/" + (f"; not redone by themselves, they have a take already: {', '.join(kept)}"
@@ -139,9 +141,12 @@ def _move(p: Project, name: str) -> None:
     for n, ids in cards_to_move(p).items():
         generate_episode(p, p.load_episode(n), resolution=p.config.draft_resolution, takes=p.config.takes_per_shot,
                          only=ids, force=True, reload=True, log=lambda *_: None)
+    for card, keep in was.items():  # rewriting must not turn a second take into a replacement of the picked one
+        f = p.p("handoff", f"{card}.json")
+        f.write_text(json.dumps({**load_json(f), **keep}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     images = p.config.image_providers[0]
     if images in HANDOFF and any(c["type"] == "image" and c["provider"] != images for c in todo(load_cards(p))):
-        cmd_refs(argparse.Namespace(project=p.root, force=False))
+        cmd_refs(argparse.Namespace(project=p.root, force=False, only=None))
     st = flow_status(p)  # writes the sheet, the material and the brief for the new tool
     print(f"moved: {len(st['todo'])} open cards -> {st['batch'].relative_to(p.root).as_posix()}; "
           "material to upload: handoff/pack/ (finished takes stay in takes/)")
@@ -192,7 +197,7 @@ def cmd_flow(a):
         print(f"{len(made)} upscale cards")
     st = flow_status(p)
     for c in st["cards"]:
-        state = "done" if c["_done"] else ("downloaded" if c["_in_inbox"] else "to do" if c["_needed"] else "not needed")
+        state = "done" if c["_done"] else ("downloaded" if c["_in_inbox"] else "to do" if c in st["todo"] else "not needed")
         print(f"  {c['card']:24} {c['type']:7} {state}")
     for f in st["stray"]:
         print(f"  ! inbox file matches no card: {f}")
@@ -244,6 +249,10 @@ def cmd_refs(a):
 
     def make(prompt, out, aspect="9:16"):
         nonlocal waiting
+        if out.exists():  # --force: keep the old one, and out of the way, or its hand-off card counts as done
+            old = p.p("refs", "old", f"{out.stem}_{time.strftime('%Y%m%d-%H%M%S')}{out.suffix}")
+            old.parent.mkdir(exist_ok=True)
+            out.replace(old)
         try:
             prov.generate(ImageRequest(prompt=prompt, aspect_ratio=aspect), out)
         except NotReady:
@@ -253,7 +262,10 @@ def cmd_refs(a):
                       prompt=prompt, refs=[], output=out)
         print("  ", out.relative_to(p.root))
 
-    for c in p.bible.characters:
+    only = set(a.only.split(",")) if a.only else {x.id for x in [*p.bible.characters, *p.bible.locations]}
+    if unknown := only - {x.id for x in [*p.bible.characters, *p.bible.locations]}:
+        raise SchemaError(f"no such character or location id: {', '.join(sorted(unknown))}")
+    for c in (c for c in p.bible.characters if c.id in only):
         # One turnaround sheet per character (front, three-quarter, profile, full body in a
         # single image) is more self-consistent than separate generations, and costs one card.
         out = p.p("refs", f"{c.id}_sheet.png")
@@ -264,7 +276,7 @@ def cmd_refs(a):
                   f"even soft light, no text labels. {c.description.rstrip('.')}. "
                   f"Style: {p.bible.style.replace('vertical 9:16 ', '')}. Avoid: {p.bible.negative}")
         make(prompt, out, aspect="16:9")
-    for loc in p.bible.locations:
+    for loc in (x for x in p.bible.locations if x.id in only):
         out = p.p("refs", f"{loc.id}_plate.png")
         if out.exists() and not a.force:
             continue
@@ -434,6 +446,9 @@ def cmd_archive(a):
 
 
 def main(argv: list[str] | None = None) -> None:
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):  # a Windows console can't print everything a script may contain
+            stream.reconfigure(errors="replace")
     ap = argparse.ArgumentParser(prog="dramaforge", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -463,7 +478,7 @@ def main(argv: list[str] | None = None) -> None:
     sp.add_argument("action", nargs="?", choices=["status", "ingest", "upscale"], default="status")
     sp.add_argument("--from", dest="src"); sp.add_argument("--dry-run", action="store_true")
     sp = add("plan", cmd_plan, ep=True); sp.add_argument("--final", action="store_true"); sp.add_argument("-v", "--verbose", action="store_true")
-    sp = add("refs", cmd_refs); sp.add_argument("--force", action="store_true")
+    sp = add("refs", cmd_refs); sp.add_argument("--force", action="store_true"); sp.add_argument("--only", metavar="c01,l01")
     sp = add("gen", cmd_gen, ep=True)
     sp.add_argument("--shots"); sp.add_argument("--takes", type=int)
     sp.add_argument("--final", action="store_true"); sp.add_argument("--force", action="store_true")

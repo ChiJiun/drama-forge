@@ -25,8 +25,10 @@ FONTS = Path(__file__).resolve().parents[1] / "fonts"
 PRINT, HAND = "Noto Sans TC", "Iansui"
 NOTE = re.compile(r"^TEXT\s+(\S+)\s+\[([^/\]]*)/?([^\]]*)\]\s*(.+)$", re.M)
 BREAK_AFTER = "，。！？；、：…"
-_NUM = "〇零一二兩三四五六七八九十百千萬"
-WORD = re.compile(rf"(?:[!-~]+|(?:民國|西元)?[{_NUM}]+[年月日號歲點分秒元樓]?|[^!-~]) ?[{BREAK_AFTER}」』）]*")
+_HAN, _UNIT = "〇零一二兩三四五六七八九十百千萬", "[年月日號歲點時分秒元樓個天週次位張份折集班]"
+WORD = re.compile(  # what a line break may not cut
+    rf"(?:(?:民國|西元)?(?:(?:[0-9０-９][0-9０-９.,:]*|[{_HAN}]+) ?{_UNIT} ?){{1,4}}半?"  # a whole date, time or amount
+    rf"|[!-~]+{_UNIT}?|[０-９]+(?:[－．：，][０-９]+)*{_UNIT}?|[{_HAN}]+|[^!-~]) ?[{BREAK_AFTER}」』）]*")
 
 
 def parse_note(notes: str) -> tuple[str, str, list[str]] | None:
@@ -34,7 +36,8 @@ def parse_note(notes: str) -> tuple[str, str, list[str]] | None:
     m = NOTE.search(notes or "")
     if not m:
         return None
-    return m[2].strip(), m[3].strip(), [x.strip() for x in re.split(r"[／\n]", m[4]) if x.strip()]
+    lines = [x.strip() for x in re.split(r"[／\n]", m[4]) if x.strip()]
+    return (m[2].strip(), m[3].strip(), lines) if lines else None
 
 
 def _wide(text: str) -> float:
@@ -142,17 +145,23 @@ def layout(carrier: str, style: str, lines: list[str]) -> _Ass:
 
     ink, a = ("5A2E1E" if font == HAND else "2E2826"), _Ass(tilt=1.6)
     pairs = [ln for ln in lines if "：" in ln] if "表" in style else []
-    heads = [ln for ln in lines if ln not in pairs]
+    first = next((i for i, ln in enumerate(lines) if ln in pairs), len(lines))
+    heads, feet = lines[:first], lines[first + len(pairs):]
+    if lines[first:first + len(pairs)] != pairs:  # something between the rows: keep the order, as plain lines
+        pairs = []
     if len(pairs) == 1 and not heads and "，" in pairs[0].split("：")[0]:  # 標題，左欄：右欄
         head, pairs[0] = pairs[0].split("，", 1)
         heads = [head]
     cells = [[c.strip() for c in ln.split("：", 1)] for ln in pairs]
-    size = min([76, 1000 // (len(pairs) + 2), *(340 // max(1, len(c)) for row in cells for c in row)])
+    title, head_rows = _fit(heads, 780, 330, 96) if pairs and heads else (0, [])
+    small, foot_rows = _fit(feet, 780, 240, 60) if pairs and feet else (0, [])
+    rest = int((len(head_rows) * title + len(foot_rows) * small) * 1.5) + 200 + 30 * bool(feet)  # all but the table
+    size = min([76, int((1500 - rest) / 1.9 / max(1, len(pairs))), *(340 // max(1, len(c)) for row in cells for c in row)])
     if size < 40:  # doesn't fit in two columns: plain lines
         pairs = []
     if pairs:
-        row_h, title, head_rows = int(size * 1.9), *(_fit(heads, 780, 330, 96) if heads else (0, []))
-        h = int(len(head_rows) * title * 1.5) + row_h * len(pairs) + 200
+        row_h = int(size * 1.9)
+        h = rest + row_h * len(pairs)
     else:
         # three lines or more under a short first one: a notice with a headline
         head = lines[0] if font == PRINT and len(lines) >= 3 and _wide(lines[0]) <= 6 else ""
@@ -182,6 +191,9 @@ def layout(carrier: str, style: str, lines: list[str]) -> _Ass:
     for i, cell in enumerate(cells):
         for x, word in zip((352, 730), cell):
             a.text(x, y + int((i + 0.5) * row_h), word, size, ink, font=font)
+    y += row_h * len(pairs) + 30
+    for i, row in enumerate(foot_rows):
+        a.text(W // 2, y + int((i + 0.5) * small * 1.5), row, small, ink, font=font)
     return a
 
 

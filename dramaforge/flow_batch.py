@@ -11,6 +11,7 @@ mismatch it stops, so a skipped card never shifts every later clip.
 """
 from __future__ import annotations
 
+import filecmp
 import json
 import shutil
 import time
@@ -22,7 +23,8 @@ from .ledger import Ledger
 from .media import MediaError, summary
 from .project import Project
 from .providers.flow_handoff import HANDOFF
-from .schema import SchemaError
+from .router import choose
+from .schema import SchemaError, Shot
 
 VIDEO_EXT = {".mp4", ".mov", ".webm"}
 IMAGE_EXT = {".png", ".jpg", ".jpeg", ".webp"}
@@ -55,11 +57,16 @@ def _in_inbox(project: Project, c: dict) -> bool:
 
 def _needed(project: Project, c: dict, episodes: dict) -> bool:
     """False when the shot got its take some other way (Seedance, a manual pick) after the
-    card was written: making it would waste credits."""
-    if c["type"] != "video" or "takes" not in c:
+    card was written: making it would waste credits. An upscale is for the picked take only."""
+    if c["type"] == "upscale" and not project.config.flow_upscale:
+        return False
+    if c["type"] == "image" or (c["type"] == "video" and "takes" not in c):
         return True
-    ep, shot_id, _ = _parse_video_card(c["card"])
-    n = int(ep[2:])
+    if c["type"] == "upscale":
+        n, shot_id = c["episode"], c["shot"]
+    else:
+        ep, shot_id, _ = _parse_video_card(c["card"])
+        n = int(ep[2:])
     if n not in episodes:
         try:
             episodes[n] = project.load_episode(n) if project.episode_path(n).exists() else None
@@ -68,6 +75,8 @@ def _needed(project: Project, c: dict, episodes: dict) -> bool:
     shot = next((s for s in episodes[n].shots if s.id == shot_id), None) if episodes[n] else None
     if shot is None:
         return False
+    if c["type"] == "upscale":
+        return shot.selected_take == c["source"]
     return not shot.selected_take or shot.selected_take == c.get("replaces") \
         or good_takes(project, n, shot) < c["takes"]
 
@@ -102,6 +111,47 @@ def open_cards(cards: list[dict]) -> list[dict]:
     return [c for c in cards if not c["_done"] and not c["_in_inbox"]]
 
 
+def card_shot(project: Project, card: dict) -> tuple[int, Shot | None]:
+    ep, shot_id, _ = _parse_video_card(card["card"])
+    n = int(ep[2:])
+    if n not in project.episodes():
+        return n, None
+    return n, next((s for s in project.load_episode(n).shots if s.id == shot_id), None)
+
+
+def flow_wanted(project: Project, card: dict) -> bool:
+    """False for cards left over from before the project (or that shot) moved to another tool."""
+    if card["type"] == "image":
+        return card["provider"] == next((n for n in project.config.image_providers if n in HANDOFF), None)
+    if card["type"] == "upscale":
+        return True
+    try:
+        n, shot = card_shot(project, card)
+        return shot is not None and choose(project, n, shot, project.config.draft_resolution).provider == card["provider"]
+    except SchemaError:  # broken shot list: `validate` reports it, don't hide the card
+        return True
+
+
+def cards_to_move(project: Project) -> dict[int, list[str]]:
+    """{episode: shots} whose open cards were written for another hand-off app than the one in use."""
+    out: dict[int, list[str]] = {}
+    for c in todo(load_cards(project)):
+        if c["type"] != "video":
+            continue
+        try:
+            n, shot = card_shot(project, c)
+        except SchemaError:
+            continue
+        if shot is not None and shot.continue_from and shot.kind != "still":
+            before = next((s for s in project.load_episode(n).shots if s.id == shot.continue_from), None)
+            if before is None or not before.selected_take:
+                continue  # can't be written before that shot has its clip; `gen` does it then
+        if shot is not None and shot.id not in out.get(n, []) and not flow_wanted(project, c) \
+                and choose(project, n, shot, project.config.draft_resolution).provider in HANDOFF:
+            out.setdefault(n, []).append(shot.id)
+    return out
+
+
 # --------------------------------------------------------------------- status
 def flow_status(project: Project) -> dict:
     h = project.p("handoff")
@@ -110,19 +160,31 @@ def flow_status(project: Project) -> dict:
     stray = [p.name for p in sorted((h / "inbox").glob("*"))
              if p.suffix.lower() in VIDEO_EXT | IMAGE_EXT and p.stem not in names]
     pending = [c for c in cards if not c["_done"]]
-    work = todo(cards)
+    work = [c for c in todo(cards) if flow_wanted(project, c)]
+    _renew_assets(project, work)
     credits = sum((c["settings"].get("credits") or 0) for c in work)
     write_pack(project)
     write_batch(project, work, credits, names=needs_names(project, cards))
-    write_agent_prompt(project)
+    write_agent_prompt(project, any(c["type"] == "upscale" for c in work))
     return {"cards": cards, "pending": pending, "todo": work, "stray": stray,
             "credits": credits, "batch": h / "BATCH.md", "agent": h / "AGENT_PROMPT.md"}
+
+
+def _renew_assets(project: Project, work: list[dict]) -> None:
+    """A character sheet made again since the card was written."""
+    for c in work:
+        for f in c.get("files", []):
+            src = project.p("refs", Path(f["path"]).name.removeprefix("reference_"))
+            dst = project.p(f["path"])
+            if f["role"] == "reference" and src.exists() and dst.exists() and not filecmp.cmp(src, dst, shallow=False):
+                shutil.copy2(src, dst)
 
 
 def needs_names(project: Project, cards: list[dict]) -> bool:
     """Download order can't be trusted while a card that is no longer needed is open, nor in the
     Gemini app, where the length is only asked for in words."""
-    return current_tool(project) == "gemini-app" or any(not c["_needed"] for c in open_cards(cards))
+    return current_tool(project) == "gemini-app" or any(
+        c["type"] == "video" and not c["_needed"] for c in open_cards(cards))
 
 
 def current_tool(project: Project) -> str:
@@ -187,7 +249,7 @@ def write_batch(project: Project, work: list[dict], credits: float, names: bool 
             section = c["type"]
             lines += [{"image": f"## A. 定裝圖與場景圖（{tool} 生圖）",
                        "video": "## B. 鏡頭",
-                       "upscale": "## C. 升級 1080p（選定的鏡頭，10 秒內免費）"}[section], ""]
+                       "upscale": "## C. 升級 1080p（選定的鏡頭，10 秒內免費，只能在原本的 Google Flow 帳號做）"}[section], ""]
         s = c["settings"]
         if c["type"] == "upscale":
             lines += [f"### {i}. {c['card']}", "",
@@ -257,9 +319,16 @@ GEMINI_PROMPT = """# 給瀏覽器 agent 的 Gemini App 操作說明
 """
 
 
-def write_agent_prompt(project: Project) -> Path:
+UPSCALE_IN_FLOW = """
+升級卡（C 段）不在 Gemini 做：到 Google Flow（labs.google/flow）卡上寫的帳號，找到 prompt 開頭相符的鏡頭
+→ Upscale → 1080p → 下載，檔名改成卡片名稱。10 秒內的鏡頭升級不扣點。那個帳號沒有登入就跳過，回報使用者。
+"""
+
+
+def write_agent_prompt(project: Project, upscales: bool = False) -> Path:
     out = project.p("handoff", "AGENT_PROMPT.md")
-    out.write_text(GEMINI_PROMPT if current_tool(project) == "gemini-app" else AGENT_PROMPT, encoding="utf-8")
+    gemini = GEMINI_PROMPT + (UPSCALE_IN_FLOW if upscales else "")
+    out.write_text(gemini if current_tool(project) == "gemini-app" else AGENT_PROMPT, encoding="utf-8")
     return out
 
 
@@ -301,6 +370,8 @@ def _epoch(ts: str) -> float:
 
 def ingest(project: Project, src_dir: Path, *, dry_run: bool = False,
            tolerance: float = 1.6) -> IngestResult:
+    if not src_dir.is_dir():
+        raise SchemaError(f"no such folder: {src_dir}")
     res = IngestResult()
     cards = open_cards(load_cards(project))
     if not cards:
@@ -332,7 +403,9 @@ def ingest(project: Project, src_dir: Path, *, dry_run: bool = False,
             place(f, c)
             files.remove(f)
     # 2) download order, type and length must agree
-    extra = [c["card"] for c in left if not c["_needed"]]
+    extra = [c["card"] for c in left if c["type"] == "video" and not c["_needed"]]
+    if not extra and current_tool(project) == "gemini-app" and len(left) > 1:  # see needs_names
+        extra = [c["card"] for c in left if c["type"] == "video"]
     for f in files:
         is_img = kinds[f][0] == "image"
         if extra and not is_img:  # was it made before or after that shot got its take elsewhere?
@@ -340,7 +413,7 @@ def ingest(project: Project, src_dir: Path, *, dry_run: bool = False,
                            "may or may not have been made. Put the card name in each file name, then ingest again.")
             break
         want = "image" if is_img else ("video", "upscale")
-        c = next((c for c in left if c["type"] in want), None)
+        c = next((c for c in left if c["type"] in want and c["_needed"]), None)
         if c is None:
             res.skipped.append(f.name)
             continue

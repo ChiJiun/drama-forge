@@ -14,7 +14,7 @@ license: MIT
 |---|---|---|---|
 | Google Flow（預設） | `flow` | 帳號的訂閱點數 | 要操作瀏覽器 |
 | Gemini App | `gemini-app` | 帳號的訂閱方案 | 要操作瀏覽器。最多 5 張圖，一般方案最長 10 秒 |
-| Seedance | `seedance` | `FAL_KEY` 餘額，按秒計費 | 全自動，在 `budget_usd` 內花費 |
+| Seedance | `seedance` | `FAL_KEY` 餘額，按秒計費 | 全自動，在 `budget_usd` 內花費。沒設就只受帳戶餘額限制，所以切換前先問使用者上限並填好 |
 | Gemini Omni API | `gemini-omni` | `GEMINI_API_KEY`，按秒計費 | 全自動 |
 
 付費工具第一次用時，先只做一鏡（`gen --shots S01`），確認畫面和扣款正常再整集跑。
