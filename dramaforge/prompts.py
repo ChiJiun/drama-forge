@@ -4,6 +4,8 @@ Rules that keep characters stable across ~70 shots:
   * character description blocks are pasted verbatim (never paraphrased)
   * the same reference sheet images go with every shot that features the character
   * global style + negatives are appended to every prompt
+  * dialogue the video model speaks itself carries the character's voice (the same words in
+    every shot) and the tone of that line
   * dialogue that will be dubbed with TTS is NOT written into the video prompt;
     instead we ask for "mouth closed / no dialogue" or an off-face framing, so the
     video model's own (English-tuned) speech doesn't fight the Mandarin voice-over.
@@ -37,8 +39,10 @@ def build_prompt(project: Project, shot: Shot) -> str:
     vo = [ln for ln in shot.lines if ln.mode == "vo"]
     if native:
         for ln in native:
-            who = "narrator" if ln.speaker == "narrator" else b.character(ln.speaker).name
-            parts.append(f'{who} says in Taiwanese Mandarin: "{ln.text}"')
+            speaker = None if ln.speaker == "narrator" else b.character(ln.speaker)
+            who, voice = (speaker.name, (speaker.voice or {}).get("style")) if speaker else ("narrator", None)
+            how = "; ".join(f"{k}: {v}" for k, v in (("voice", voice), ("tone", ln.style)) if v)
+            parts.append(f'{who}{" (" + how + ")" if how else ""} says in Taiwanese Mandarin: "{ln.text}"')
     elif vo:
         parts.append("No one speaks on camera; mouths stay closed (voice-over added later).")
     else:

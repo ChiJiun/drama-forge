@@ -8,6 +8,7 @@ from unittest import mock
 
 from dramaforge.cli import main
 from dramaforge.project import Project
+from dramaforge.prompts import build_prompt
 from dramaforge.schema import validate_episode
 from dramaforge.script_import import ScriptError, import_script, parse_script
 
@@ -100,7 +101,14 @@ class ScriptImportTest(unittest.TestCase):
                 ("- 選版本：A", "- 選版本：A／B", "選版本要填 A 或 B"),
                 (line, "阿哲：謝謝！ 路人：不客氣", "「路人：」看起來是另一個人說話"),
                 (line, "阿哲（OS）：我完了", "內心話"),
+                (line, "阿哲（心想）：我完了", "內心話"),
+                (line, "阿哲〔慌張，OS〕：我完了", "內心話"),
                 (line, "阿哲：（鞠躬）謝謝", "會被唸出來"),
+                ("阿哲雙手接過紅包鞠躬", "接 S03 的動作：鞠躬", "請寫成「接 S03：動作」"),
+                ("阿哲雙手接過紅包鞠躬", "阿哲鞠躬（接 S03）", "畫面動作提到「S03」"),
+                ("冷白日光燈，外面下雨\n", "冷白日光燈\n\n場景裡的海報是藍色的\n", "看不懂這一行「場景裡的海報是藍色的」"),
+                ("- 選版本：A", "- 選版本：A 或 B", "只寫字母"),
+                ("- Flow 點數上限（選 A 必填）：300", "- Flow 點數上限（選 A 必填）：每集 300 點", "整部作品的合計"),
                 ("阿哲雙手接過紅包鞠躬", "接上一鏡的動作，阿哲鞠躬", "請寫成「接 S03：動作」")):
             self.assertIn(said, self.problems(old, new), new)
 
@@ -117,7 +125,7 @@ class ScriptImportTest(unittest.TestCase):
             self.assertEqual([(ln.speaker, ln.text) for ln in ep.shots[3].lines], [("c01", "謝謝"), ("c02", "不客氣")])
         _, _, (ep,), _ = parsed("阿哲雙手接過紅包鞠躬", "接 S03，阿哲鞠躬")
         self.assertEqual((ep.shots[3].continue_from, ep.shots[3].action), ("S03", "阿哲鞠躬"))
-        for new in ("接 s03：阿哲鞠躬", "接上一鏡：阿哲鞠躬", "「接 S03：」阿哲鞠躬", "**接 S03：**阿哲鞠躬"):
+        for new in ("延續 S03：阿哲鞠躬", "接鏡頭 S03：阿哲鞠躬", "接上一個鏡頭：阿哲鞠躬", "接 s03：阿哲鞠躬", "接上一鏡：阿哲鞠躬", "「接 S03：」阿哲鞠躬", "**接 S03：**阿哲鞠躬"):
             _, _, (ep,), _ = parsed("阿哲雙手接過紅包鞠躬", new)
             self.assertEqual((ep.shots[3].continue_from, ep.shots[3].action), ("S03", "阿哲鞠躬"), new)
         _, _, (ep,), _ = parsed("阿哲雙手接過紅包鞠躬", "接 3 通電話，阿哲鞠躬")
@@ -126,6 +134,13 @@ class ScriptImportTest(unittest.TestCase):
         self.assertIn("黑色短髮，黑色粗框眼鏡，偏瘦", bible.characters[0].description)
         _, bible, _, _ = parsed("- 絕對不要出現的東西（選填）：無", "• 絕對不要出現的東西（選填）：\n蛇、小孩")
         self.assertIn("蛇、小孩", bible.negative)
+        _, _, (ep,), _ = parsed("阿哲〔感動〕：謝謝店長！", "阿哲（內心慌張但裝鎮定）：謝謝店長！")
+        self.assertEqual(ep.shots[3].lines[0].style, "內心慌張但裝鎮定")
+        other = EXAMPLE.replace("### 店長", "### 阿哲（便服）\n" + EXAMPLE.split("### 阿哲\n")[1].split("### 店長")[0] + "### 店長")
+        (ep,) = parse_script(other.replace("| S04 | 4 | 便利商店 | 阿哲 |", "| S04 | 4 | 便利商店 | 阿哲（便服） |")
+                             .replace("阿哲〔感動〕：謝謝店長！", "阿哲（便服）〔感動〕：謝謝店長！"))[2]
+        self.assertEqual((ep.shots[3].characters, ep.shots[3].lines[0].speaker, ep.shots[3].lines[0].style),
+                         (["c02"], "c02", "感動"))
         _, _, (ep,), _ = parsed("| S07 | 4 |", "<!-- 想再改 -->\n| S07 | 4 |")
         self.assertEqual(len(ep.shots), 19)
         section = EXAMPLE[EXAMPLE.index("## 5."):]  # the whole section copied for the next episode
@@ -135,15 +150,25 @@ class ScriptImportTest(unittest.TestCase):
         eps = parse_script(EXAMPLE + "\n" + episode.replace("第 1 集", "第十二集", 1))[2]
         self.assertEqual([(e.number, len(e.shots)) for e in eps], [(1, 19), (12, 19)])
 
+    def test_voice_and_tone_reach_the_video_model(self):
+        with tempfile.TemporaryDirectory() as d:
+            p, _, _ = import_script(Path(d) / "show", TEMPLATES / "script-example.md")
+            shots = {s.id: build_prompt(p, s) for s in p.load_episode(1).shots}
+        self.assertIn('阿哲 (voice: 年輕男生，偏低，講話慢; tone: 小聲) says in Taiwanese Mandarin: "等一下，初八是誰？"',
+                      shots["S12"])
+        self.assertIn("店長 (voice: 熱情，很會凹人; tone: 得意) says", shots["S08"])
+
     def test_choices_the_program_cannot_carry_out_are_passed_on(self):
         text = EXAMPLE
         for old, new in (("- 選版本：A", "- 選版本：B"), ("- 審片：A", "- 審片：B"), ("- 旁白：沒有", "- 旁白：有"),
                          ("合計：86 秒", "合計：90 秒"), ("這次要做的集數（必填）：第 1 集", "這次要做的集數（必填）：第 1–3 集"),
-                         ("- 影片生成方式：A", "- 影片生成方式：B. Seedance"), ("選 B 或 C 必填）：", "選 B 或 C 必填）：15")):
+                         ("- 影片生成方式：A", "- 影片生成方式：B. Seedance"), ("- 對白聲音：A", "- 對白聲音：B"),
+                         ("| S04 | 4 | 便利商店 | 阿哲 |", "| S04 | 4 | 便利商店 | 店長 |"), ("選 B 或 C 必填）：", "選 B 或 C 必填）：15")):
             self.assertIn(old, text)
             text = text.replace(old, new, 1)
         config, _, _, notes = parse_script(text)
-        for said in ("選版本填 B", "審片填 B", "旁白填了「有」", "合計寫 90 秒，分鏡表加起來是 86 秒", "劇本裡只有第 1 集"):
+        for said in ("選版本填 B", "審片填 B", "旁白填了「有」", "合計寫 90 秒，分鏡表加起來是 86 秒", "劇本裡只有第 1 集",
+                     "替每個角色挑聲線", "S04：說話的「阿哲」不在這一鏡"):
             self.assertTrue(any(said in n for n in notes), said)
         self.assertEqual(config.final_resolution, "720p")
 

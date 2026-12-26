@@ -94,6 +94,10 @@ class GeminiOmniTest(unittest.TestCase):
             self.run_it(FakeClient(error=TimeoutError("lost")))
         with self.assertRaisesRegex(ChargedError, "i1"):
             self.run_it(FakeClient(states=["FAILED"]))
+        c = FakeClient()
+        c.files.upload = mock.Mock(side_effect=ConnectionError("offline"))
+        with self.assertRaises(AccountError):  # nothing was sent, and the other shots would fail the same way
+            self.run_it(c, kind="ref2v", ref_images=["a.png"], ref_labels=["阿哲"])
         bad = RuntimeError("bad prompt")
         bad.status_code = 400
         with self.assertRaises(ProviderError) as e:
