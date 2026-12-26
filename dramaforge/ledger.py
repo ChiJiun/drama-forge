@@ -80,9 +80,10 @@ class Ledger:
     def mark_selected(self, selected_outputs: set[str]) -> None:
         """selected_outputs: project-relative output paths that are in the cut."""
         rows = self.entries()
+        used = {p.replace("\\", "/") for p in selected_outputs}  # older Windows projects stored backslashes
         for r in rows:
             if r.get("output"):
-                r["selected"] = r["output"] in selected_outputs
+                r["selected"] = r["output"].replace("\\", "/") in used
         with open(self.jsonl, "w", encoding="utf-8") as f:
             for r in rows:
                 f.write(json.dumps(r, ensure_ascii=False) + "\n")

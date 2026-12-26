@@ -17,10 +17,11 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .generate import good_takes
+from .generate import good_takes, open_job
 from .ledger import Ledger
 from .media import MediaError, summary
 from .project import Project
+from .providers.fal_seedance import job_blocked
 from .schema import SchemaError
 
 VIDEO_EXT = {".mp4", ".mov", ".webm"}
@@ -55,7 +56,7 @@ def _in_inbox(project: Project, c: dict) -> bool:
 def _needed(project: Project, c: dict, episodes: dict) -> bool:
     """False when the shot got its take some other way (Seedance, a manual pick) after the
     card was written: making it would waste credits."""
-    if c["type"] != "video" or "takes" not in c:
+    if c["type"] != "video":
         return True
     ep, shot_id, _ = _parse_video_card(c["card"])
     n = int(ep[2:])
@@ -67,6 +68,11 @@ def _needed(project: Project, c: dict, episodes: dict) -> bool:
     shot = next((s for s in episodes[n].shots if s.id == shot_id), None) if episodes[n] else None
     if shot is None:
         return False
+    job = open_job(project, n, shot)
+    if job is not None and not job_blocked(*job):  # paid for elsewhere already: collect that one first
+        return False
+    if "takes" not in c:
+        return True
     return not shot.selected_take or shot.selected_take == c.get("replaces") \
         or good_takes(project, n, shot) < c["takes"]
 
