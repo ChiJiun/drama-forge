@@ -18,8 +18,8 @@ from .media import MediaError, analyze, extract_frame, letterbox, require_ffmpeg
 from .project import Project
 from .prompts import build_request
 from .providers import video_provider
-from .providers.base import AccountError, NotReady, ProviderError, SubmitUnclear, VideoRequest, VideoResult, \
-    resolution_lines
+from .providers.base import AccountError, ChargedError, NotReady, ProviderError, SubmitUnclear, VideoRequest, \
+    VideoResult, resolution_lines, sent_path
 from .providers.fal_seedance import MAX_COLLECTS, job_blocked, job_path, read_job, write_job
 from .providers.flow_handoff import VIDEO_EXT
 from .router import Choice, choose
@@ -167,6 +167,29 @@ def open_job(project: Project, ep: int, shot: Shot) -> tuple[Path, dict] | None:
     return None
 
 
+def sent_notes(project: Project, ep: int, shot: Shot) -> list[Path]:
+    """Paid requests of this shot that a broken off `gen` left without a ledger row."""
+    return sorted(project.takes_dir(ep, shot.id).glob(".t*.sent"))
+
+
+def book_sent(project: Project, ep: int, shot: Shot, ledger: Ledger, log) -> bool:
+    """Put them in the ledger as charged. Never spends. Returns whether there was one."""
+    notes = sent_notes(project, ep, shot)
+    for f in notes:
+        note, out = read_job(f), f.with_name(f.name[1:].removesuffix(".sent") + ".mp4")
+        what = f"interaction {note['interaction_id']}" if note.get("interaction_id") else "no answer yet"
+        error = (f"`gen` was stopped while waiting for this paid request ({what}); it may have been charged, "
+                 "check the usage page")
+        ledger.record(kind="video-error", episode=ep, shot=shot.id, tool=note.get("provider", "?"),
+                      model=note.get("model", "?"), prompt=note.get("prompt", ""), refs=note.get("refs", []),
+                      output=out, seconds=(note.get("request") or {}).get("seconds"),
+                      cost_usd=_job_cost(project, note), extra={"error": error, "charged": True})
+        f.unlink()
+        log(f"  {shot.id}: {error}. " + (f"Its clip is here: look at {out.name} and `select` it"
+                                         if out.exists() else "Run `gen` again for a new generation"))
+    return bool(notes)
+
+
 def flow_clips(project: Project, ep: int, shot: Shot) -> list[Path]:
     """Take paths of this shot's Flow clips that are not filed yet: downloaded to the inbox,
     or moved out of it by a `gen` that broke off before writing the sidecar."""
@@ -188,11 +211,12 @@ def committed_cost(project: Project) -> float:
     """Money in submitted jobs that the ledger doesn't know about yet."""
     logged = {(r.get("extra") or {}).get("request_id") for r in Ledger(project.root).entries()} - {None}
     jobs = [read_job(f) for f in project.p("takes").rglob(".*.fal-job")]
-    return sum(_job_cost(project, j) or 0.0 for j in jobs if j.get("request_id") not in logged)
+    sent = [read_job(f) for f in project.p("takes").rglob(".*.sent")]
+    return sum(_job_cost(project, j) or 0.0 for j in [j for j in jobs if j.get("request_id") not in logged] + sent)
 
 
 def _job_cost(project: Project, job: dict) -> float | None:
-    req = job.get("request", {})
+    req = job.get("request") or {}
     rate = project.config.prices.get(f"{job.get('provider')}:{req.get('resolution')}")
     return round(rate * req["seconds"], 4) if rate is not None else job.get("cost_usd")
 
@@ -308,6 +332,7 @@ def _file_take(project: Project, live: _Live, shot: Shot, provider: str, req: Vi
                       output=res.path, seconds=res.seconds, cost_usd=cost,
                       request={k: v for k, v in asdict(req).items() if k != "prompt"},
                       extra={"review": issues, "warnings": warnings, **res.raw})
+    sent_path(res.path).unlink(missing_ok=True)
     notes = issues + [f"warn: {w}" for w in warnings]
     log(f"  {shot.id}: {provider} -> {res.path.name}{' (' + '; '.join(notes) + ')' if notes else ''}")
     sidecar = {"provider": provider, "model": res.model, "request": asdict(req),
@@ -439,6 +464,8 @@ def generate_shot(project: Project, live: _Live, shot: Shot, *, resolution: str,
     current selection (used by `gen --force`, e.g. final-quality re-renders)."""
     made: list[Path] = []
     ep = live.ep
+    if book_sent(project, ep.number, shot, ledger, log):  # a person decides whether to pay again
+        return made
     filed, asked = file_flow_clips(project, live, shot, resolution=resolution, ledger=ledger, reselect=reselect, log=log)
     choice = choose(project, ep.number, shot, resolution)
     if filed:  # filing never spends money; Flow goes on only while more takes were asked for
@@ -484,11 +511,14 @@ def generate_shot(project: Project, live: _Live, shot: Shot, *, resolution: str,
             return made
         except (ProviderError, MediaError, OSError) as e:
             log(f"  {shot.id}: stopped, {choice.provider} failed ({e})")
-            account = isinstance(e, AccountError)
+            charged = isinstance(e, ChargedError)
+            account = charged or isinstance(e, AccountError)  # the other shots would fail too
             ledger.record(kind="video-error", episode=ep.number, shot=shot.id,
                           tool=choice.provider, model=getattr(prov, "model", "?"),
                           prompt=req.prompt, refs=req.ref_images, output=None,
-                          seconds=req.seconds, extra={"error": str(e)[:500], "account": account})
+                          seconds=req.seconds, cost_usd=choice.est_cost if charged else None,
+                          extra={"error": str(e)[:500], "account": account, "charged": charged})
+            sent_path(out).unlink(missing_ok=True)
             if account:
                 raise
             return made
@@ -531,7 +561,7 @@ def generate_episode(project: Project, ep: Episode, *, resolution: str, takes: i
             if shot is None or (only and shot.id not in only):
                 continue
             if shot.selected_take and not force and open_job(project, ep.number, shot) is None \
-                    and not flow_clips(project, ep.number, shot):
+                    and not flow_clips(project, ep.number, shot) and not sent_notes(project, ep.number, shot):
                 continue
             generate_shot(project, live, shot, resolution=resolution, takes=takes, ledger=ledger,
                           reselect=force, log=log)

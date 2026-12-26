@@ -23,12 +23,23 @@ class AccountError(ProviderError):
     """Key refused, balance used up or service out of reach: every other shot would fail too."""
 
 
+class ChargedError(ProviderError):
+    """Sent, and charged as far as anyone can tell, but there is no clip: count the cost and stop the run,
+    or a download problem buys every shot of the episode without getting one."""
+
+
 class NotReady(ProviderError):
     """Raised by hand-off providers when the job was queued but no file exists yet."""
 
 
 class SubmitUnclear(NotReady):
     """No clear answer to a paid submit: the next shot would most likely end the same way."""
+
+
+def sent_path(out: Path) -> Path:
+    """Note left before a paid request that can't be collected again later. `gen` removes it once the
+    ledger has the cost, so a run that is killed while waiting still leaves the money on record."""
+    return out.with_name(f".{out.stem}.sent")
 
 
 def resolution_lines(resolution: str) -> int:

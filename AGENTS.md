@@ -4,6 +4,7 @@
 Antigravity 直接讀這個檔，Claude Code 透過 `CLAUDE.md` 匯入；規則只改這裡，不要各寫一份。
 
 - 要**製作短劇**：從「你的角色」往下看。
+- 要**寫劇本或審稿**：用 `.claude/skills/short-drama-write`、`.claude/skills/short-drama-review` 的 `SKILL.md`。
 - 要**改這個 repo 的程式**：看最後的「開發這個 repo」。
 
 ## 你的角色
@@ -21,7 +22,8 @@ Antigravity 直接讀這個檔，Claude Code 透過 `CLAUDE.md` 匯入；規則�
 ## 工作迴圈（一集）
 
 1. **讀設定**：`project.json`、`bible.json`、`skills/*.md`。
-2. **寫分鏡**：依劇本寫 `episodes/epXX.shots.json`。照 `skills/shot-prompts.md` 寫 `action` 與 `camera`；
+2. **寫分鏡**：新專案先把劇本填成 `templates/script-template.md`，再跑 `dramaforge import PROJECT 分鏡.md`；
+   既有專案直接寫 `episodes/epXX.shots.json`。照 `skills/shot-prompts.md` 寫 `action` 與 `camera`；
    台詞放 `lines`，預設 `mode: "vo"`。總長 81–99 秒（目標 90）。
 3. **檢查**：`dramaforge validate PROJECT -e N`，`-` 開頭的錯誤要改到全過，`~` 開頭的提醒逐條判斷。
    再跑 `dramaforge fit PROJECT -e N --apply`，讓每句配音都講得完。
@@ -74,7 +76,7 @@ dramaforge workflow PROJECT flow       # 換回 Flow
 - 切換後會先收已經做好的東西：付過錢的 Seedance 工作、已下載的 Flow 影片，都不會重做。
 - 切換後 Flow 收件若說無法依下載順序判斷，就把卡片名稱（如 `ep01_S03_t01`）放進檔名再 `ingest`。
 - 同一專案一次只能跑一個 `gen`。執行中可以 `select` 或改分鏡，以檔案裡最新的為準；改了 `project.json`（含切換流程）或 `bible.json` 會在這一鏡做完後停下。
-- `.fal-job` 是已付費的工作紀錄，不要自己刪。只換某一鏡就在分鏡填 `provider`。
+- `.fal-job` 和 `.sent` 是已付費的工作紀錄，不要自己刪。只換某一鏡就在分鏡填 `provider`。
 - 同一集盡量不混用，臉和色調會跑掉。版本與價格見 `docs/07-seedance.md`。
 - 這裡只管影片。`image_providers`、`tts_providers` 若設成付費服務（gemini、elevenlabs），`refs`、`fit`、`build`
   會直接花錢，執行前要先問使用者。

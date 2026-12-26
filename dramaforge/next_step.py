@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .flow_batch import _parse_video_card, load_cards, needs_names, todo
-from .generate import committed_cost, open_job
+from .generate import committed_cost, open_job, sent_notes
 from .ledger import Ledger
 from .lint import lint_episode
 from .project import Project
@@ -79,6 +79,10 @@ def _job_step(project: Project, ep) -> Step | None:
     jobs = [(s, j) for s in ep.shots if (j := open_job(project, ep.number, s)) is not None]
     gen = f"dramaforge gen {project.root} -e {ep.number} --shots "
     good = [s.id for s, j in jobs if not job_blocked(*j)]
+    broken_off = [s.id for s in ep.shots if sent_notes(project, ep.number, s)]
+    if broken_off:
+        return Step("run", f"ep{ep.number:02d}: write down {len(broken_off)} paid requests that were broken off "
+                    "(no new charge)", gen + ",".join(broken_off))
     if good:
         return Step("run", f"ep{ep.number:02d}: collect {len(good)} already submitted jobs (no new charge)",
                     gen + ",".join(good))
@@ -115,7 +119,7 @@ def _gen_step(project: Project, n: int, shots: list) -> Step:
         elif c.paid and account and rows[-1]["tool"] == c.provider:
             held[s.id] = f"{c.provider} stopped: {rows[-1]['extra']['error'][:200]}. Fix that, then run"
         elif c.paid and any(r["episode"] == n and r["shot"] == s.id and r["tool"] == c.provider
-                            and not (r.get("extra") or {}).get("account") for r in rows):
+                            and (not (x := r.get("extra") or {}).get("account") or x.get("charged")) for r in rows):
             held[s.id] = (f"{s.id} already had a paid try with {c.provider} and has no selected take; look at "
                           "`dramaforge takes`, then `select` one, change the shot, or run this to pay for a new try")
         elif s.continue_from in held:  # it has to wait too

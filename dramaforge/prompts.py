@@ -4,6 +4,8 @@ Rules that keep characters stable across ~70 shots:
   * character description blocks are pasted verbatim (never paraphrased)
   * the same reference sheet images go with every shot that features the character
   * global style + negatives are appended to every prompt
+  * dialogue the video model speaks itself carries the character's voice (the same words in
+    every shot) and the tone of that line
   * dialogue that will be dubbed with TTS is NOT written into the video prompt;
     instead we ask for "mouth closed / no dialogue" or an off-face framing, so the
     video model's own (English-tuned) speech doesn't fight the Mandarin voice-over.
@@ -37,8 +39,14 @@ def build_prompt(project: Project, shot: Shot) -> str:
     vo = [ln for ln in shot.lines if ln.mode == "vo"]
     if native:
         for ln in native:
-            who = "narrator" if ln.speaker == "narrator" else b.character(ln.speaker).name
-            parts.append(f'{who} says in Taiwanese Mandarin: "{ln.text}"')
+            speaker = None if ln.speaker == "narrator" else b.character(ln.speaker)
+            who, voice = (speaker.name, (speaker.voice or {}).get("style")) if speaker else ("narrator", None)
+            how = "; ".join(f"{k}: {v}" for k, v in (("voice", voice), ("tone", ln.style)) if v)
+            unseen = speaker is not None and speaker.id not in shot.characters
+            parts.append(f'{who}{" (" + how + ")" if how else ""} says {"from off screen, not seen, " if unseen else ""}'
+                         f'in Taiwanese Mandarin: "{ln.text}"')
+            if unseen and shot.characters and len(native) == 1:
+                parts.append("Whoever is in the frame listens with a closed mouth.")
     elif vo:
         parts.append("No one speaks on camera; mouths stay closed (voice-over added later).")
     else:
