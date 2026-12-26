@@ -16,6 +16,7 @@ from .base import ProviderError, TTSRequest, env
 
 class ElevenLabsTTS:
     name = "elevenlabs"
+    paid = True
     model = env("ELEVENLABS_MODEL") or "eleven_multilingual_v2"
 
     def available(self) -> bool:

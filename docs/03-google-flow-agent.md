@@ -20,7 +20,7 @@ Google Flow 目前**沒有公開 API、金鑰或 SDK**，只有網頁（含在 G
 3. `flow ingest --from ~/Downloads`：檔名含卡名的直接對上；其餘依下載時間對應 BATCH 順序，並核對片長，
    對不上就停下，不會讓後面整串錯位。只複製，不動你的下載資料夾。
 4. 再跑一次 `gen`／`refs` 收件、自動審片、記帳（含 Flow 點數）。
-5. 選好版本後 `flow upscale`：為 10 秒內的選定鏡頭產生「升級 1080p」卡（0 點），下載後 `ingest` 會自動換成 1080p 版本。
+5. 選好版本後 `flow upscale`：為 10 秒內的選定鏡頭產生「升級 1080p」卡（0 點），下載後 `ingest` 會看畫面對應到原本的片段（不看順序），自動換成 1080p 版本。
 
 ### 舊版說明
 
@@ -43,10 +43,23 @@ dramaforge gen PROJECT -e 1        # 自動收件 → takes/ep01/S03/t01.mp4、�
 - 確認可見浮水印設定是關的（個人帳號才有這個設定）。
 - 不刪 Flow 專案裡的歷史紀錄，那是「AI 生成」的平台端證據。
 
+## 換帳號與 Gemini App
+
+做好的片段、定裝圖、prompt 都在本機專案裡，不在 Flow，所以換帳號不用從 Flow 搬東西。
+
+- **換 Flow 帳號**：`dramaforge workflow PROJECT --account 帳號B --credits 1000`。沒做完的卡改標新帳號，素材整理到 `handoff/pack/`，在新帳號開專案後先整包上傳。
+- **改用 Gemini App**：`dramaforge workflow PROJECT gemini-app`。沒做完的卡會改寫成 Gemini App 的格式。
+- **同時登入兩個帳號**：用兩個 Chrome 個人資料，各自登入一個 Google 帳號。登入由使用者做，agent 只用開好的那個視窗。
+- 點數跟著帳號走。卡片和 ledger 都會記下是哪個帳號做的；免費升級 1080p 要回到原帳號。
+- 不要註冊新帳號來拿免費點數。
+
+Gemini App 的限制（[說明頁](https://support.google.com/gemini/answer/16126339)，2026-12 讀）：最多 5 張參考圖；一般方案每支 3–10 秒，Ultra 到 15 秒；
+預設橫式，上傳圖片時跟著圖片比例，所以卡片會要求確認 9:16。說明頁沒寫解析度、每日上限和有沒有可見浮水印，**也還沒實際做過**，第一支要先檢查。
+
 ## 路線 A 需要什麼
 
 - 一把 Gemini API 金鑰（Google AI Studio 建立，需開啟付費），放在環境變數 `GEMINI_API_KEY`。
-- `pip install google-genai`
+- `pip install "google-genai==2.31.*"`
 - 先跑 `dramaforge providers PROJECT` 確認 `gemini-omni ready`，再用一兩個鏡頭試（`gen --shots S01`），
   確認 9:16、參考圖、下載都正常再整集跑。adapter 依官方文件寫成，尚未用真金鑰驗證過。
 

@@ -21,7 +21,7 @@ from .providers import video_provider
 from .providers.base import AccountError, ChargedError, NotReady, ProviderError, SubmitUnclear, VideoRequest, \
     VideoResult, resolution_lines, sent_path
 from .providers.fal_seedance import MAX_COLLECTS, job_blocked, job_path, read_job, write_job
-from .providers.flow_handoff import VIDEO_EXT
+from .providers.flow_handoff import HANDOFF, VIDEO_EXT
 from .router import Choice, choose
 from .schema import Episode, Shot
 
@@ -55,7 +55,7 @@ def next_take_path(project: Project, ep: int, shot: Shot, provider: str = "") ->
     Flow card of this shot uses, so the two workflows never claim the same take."""
     d = project.takes_dir(ep, shot.id)
     cards = _card_takes(project, ep, shot)
-    if provider == "flow":
+    if provider in HANDOFF:
         for t in cards:
             if not _has_video(d / f"{t}.mp4") and not job_path(d / f"{t}.mp4").exists():
                 return d / f"{t}.mp4"
@@ -102,7 +102,7 @@ def review_take(path: Path, shot: Shot) -> tuple[list[str], list[str]]:
     Blocking: unreadable, too short, not 9:16, black frames or a hard cut inside the
     part of the clip the edit will use. Warning: frozen picture (the model stalled),
     cuts/black outside the used part. Faces, hands and continuity still need a human
-    or vision model (skills/review-checklist.md).
+    or vision model (`dramaforge review`, short-drama-review skill).
     """
     try:
         info = summary(path)
@@ -139,7 +139,7 @@ def review_take(path: Path, shot: Shot) -> tuple[list[str], list[str]]:
 
 
 def _continuity_path(project: Project, ep: Episode, shot: Shot) -> tuple[Path, Shot] | None:
-    if not shot.continue_from:
+    if not shot.continue_from or shot.kind == "still":  # writing has no frame to go on from
         return None
     prev = next((s for s in ep.shots if s.id == shot.continue_from), None)
     if prev is None or not prev.selected_take:
@@ -290,7 +290,7 @@ def _stale(project: Project, ep: Episode, shot: Shot, req: VideoRequest) -> bool
     if not any(s is shot for s in ep.shots):
         return True
     cont = _continuity_path(project, ep, shot)
-    return bool(shot.continue_from) and (cont is None or cont[0].name != re.split(r"[\\/]", req.first_frame or "")[-1])
+    return bool(shot.continue_from) and shot.kind != "still" and (cont is None or cont[0].name != re.split(r"[\\/]", req.first_frame or "")[-1])
 
 
 def _content(shot: Shot) -> dict:
@@ -384,10 +384,11 @@ def file_flow_clips(project: Project, live: _Live, shot: Shot, *, resolution: st
     use. Generates nothing. Returns (anything there, good takes the cards asked for)."""
     ep, over = live.ep, shot.selected_take if reselect else None
     clips = flow_clips(project, ep.number, shot)
-    flow, asked = video_provider("flow", project.root), 1
+    asked = 1
     for out in clips:
         card_file = _card_file(project, ep.number, shot, out.stem)
         card = json.loads(card_file.read_text(encoding="utf-8")) if card_file.exists() else {}
+        flow = video_provider(card.get("provider", "flow"), project.root)  # the tool the card was for
         cont = _continuity_path(project, ep, shot)
         req = _provider_request(project, ep, shot, flow, flow.caps.fit_resolution(resolution) or "720p", None,
                                 cont and cont[0])
@@ -399,7 +400,7 @@ def file_flow_clips(project: Project, live: _Live, shot: Shot, *, resolution: st
         except NotReady as e:
             log(f"  {shot.id}: {e}")
             continue
-        _file_take(project, live, shot, "flow", req, res, 0.0, ledger, log, over=over)
+        _file_take(project, live, shot, flow.name, req, res, 0.0, ledger, log, over=over)
     return bool(clips), asked
 
 
@@ -471,7 +472,7 @@ def generate_shot(project: Project, live: _Live, shot: Shot, *, resolution: str,
     if filed:  # filing never spends money; Flow goes on only while more takes were asked for
         takes = max(takes, asked)
         missing = takes - good_takes(project, ep.number, shot)
-        if choice.provider != "flow" or reselect or missing <= 0:
+        if choice.provider not in HANDOFF or reselect or missing <= 0:
             return made
     else:
         missing = takes
@@ -488,7 +489,7 @@ def generate_shot(project: Project, live: _Live, shot: Shot, *, resolution: str,
         log(f"  {shot.id}: stopped, the workflow in use can't do this shot -> {'; '.join(choice.reasons)}")
         return made
     cont = continuity_frame(project, ep, shot)
-    if shot.continue_from and cont is None:
+    if shot.continue_from and shot.kind != "still" and cont is None:
         log(f"  {shot.id}: waiting for {shot.continue_from} to have a selected take (continue_from)")
         return made
     if choice.paid:
@@ -553,20 +554,35 @@ def generate_episode(project: Project, ep: Episode, *, resolution: str, takes: i
     ledger = Ledger(project.root)
     with _only_one_gen(project):
         live = _Live(project, ep, reload)
-        for shot_id in [s.id for s in ep.shots]:
+        left = [s.id for s in ep.shots if not only or s.id in only]
+        started = len(left)
+
+        def rest() -> None:
+            if force and 0 < len(left) < started:  # the same command would pay for the finished ones again
+                log(f"  not made again yet: {', '.join(left)}; to go on, use the same command with "
+                    f"`-e {ep.number} --shots {','.join(left)}`")
+        while left:
             live.sync()
             if live.settings_changed():
                 break
-            shot = next((s for s in ep.shots if s.id == shot_id), None)
-            if shot is None or (only and shot.id not in only):
+            shot = next((s for s in ep.shots if s.id == left[0]), None)
+            if shot is None:
+                left.pop(0)
                 continue
             if shot.selected_take and not force and open_job(project, ep.number, shot) is None \
                     and not flow_clips(project, ep.number, shot) and not sent_notes(project, ep.number, shot):
+                left.pop(0)
                 continue
-            generate_shot(project, live, shot, resolution=resolution, takes=takes, ledger=ledger,
-                          reselect=force, log=log)
+            try:
+                generate_shot(project, live, shot, resolution=resolution, takes=takes, ledger=ledger,
+                              reselect=force, log=log)
+            except ProviderError:
+                rest()
+                raise
+            left.pop(0)
         else:
             if not live.settings_changed():  # it may have changed during the last shot
                 return True
         log("  project.json or bible.json was changed while running: stopped here, run `gen` again to go on")
+        rest()
         return False

@@ -17,8 +17,8 @@ def require_ffmpeg() -> None:
             raise MediaError(f"{tool} not found on PATH (install ffmpeg with libass + libx264)")
 
 
-def run(cmd: list[str]) -> None:
-    proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
+def run(cmd: list[str], cwd: Path | None = None) -> None:
+    proc = subprocess.run(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
     if proc.returncode != 0:
         tail = "\n".join(proc.stderr.strip().splitlines()[-15:])
         raise MediaError(f"command failed: {' '.join(cmd[:6])} ...\n{tail}")
@@ -62,6 +62,21 @@ def extract_frame(src: Path, t: float, dst: Path) -> Path:
     run(["ffmpeg", "-y", "-loglevel", "error", "-ss", f"{t:.3f}", "-i", str(src),
          "-frames:v", "1", str(dst)])
     return dst
+
+
+def fingerprint(src: Path) -> bytes:
+    """Tiny frames, two a second for the first five: enough to tell which clip this is, at any resolution."""
+    proc = subprocess.run(["ffmpeg", "-v", "error", "-i", str(src), "-an", "-vf", "fps=2,scale=36:64,format=rgb24",
+                           "-frames:v", "10", "-f", "rawvideo", "-"], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if proc.returncode or not proc.stdout:
+        raise MediaError(f"can't read {src.name}: {proc.stderr.decode('utf-8', 'replace')[-300:]}")
+    return proc.stdout
+
+
+def unlike(a: bytes, b: bytes) -> float:
+    """Mean difference of two fingerprints, 0 (the same picture) to 255."""
+    n = min(len(a), len(b))
+    return sum(abs(x - y) for x, y in zip(a[:n], b[:n])) / n
 
 
 def analyze(src: Path, start: float = 0.0, duration: float | None = None) -> dict:

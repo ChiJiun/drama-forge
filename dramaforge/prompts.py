@@ -12,6 +12,8 @@ Rules that keep characters stable across ~70 shots:
 """
 from __future__ import annotations
 
+import re
+
 from .providers.base import VideoRequest
 from .project import Project
 from .schema import Shot
@@ -22,6 +24,11 @@ SIZE_WORDS = {
     "ELS": "extreme long shot", "OTS": "over-the-shoulder shot", "POV": "point-of-view shot",
     "INSERT": "insert shot of an object",
 }
+
+
+def avoid_list(negative: str) -> str:
+    """"no logo, no blood" -> "logo, blood": after "Avoid:" a second "no" would ask for it."""
+    return re.sub(r"(^|[,;，、]\s*)no\s+", r"\1", negative.strip(), flags=re.I)
 
 
 def build_prompt(project: Project, shot: Shot) -> str:
@@ -55,8 +62,9 @@ def build_prompt(project: Project, shot: Shot) -> str:
         parts.append(f"Sound: {shot.sfx}.")
     parts.append(f"Style: {b.style}")
     if b.negative:
-        parts.append(f"Avoid: {b.negative}")
-    return " ".join(p.strip() for p in parts if p.strip())
+        parts.append(f"Avoid: {avoid_list(b.negative)}")
+    ends = tuple('.!?。！？"')
+    return " ".join(p if p.endswith(ends) else p + "." for x in parts if (p := x.strip()))
 
 
 def build_request(project: Project, episode: int, shot: Shot, resolution: str) -> VideoRequest:
@@ -74,7 +82,7 @@ def build_request(project: Project, episode: int, shot: Shot, resolution: str) -
     return VideoRequest(
         episode=episode,
         shot_id=shot.id,
-        prompt=build_prompt(project, shot),
+        prompt=shot.notes if shot.kind == "still" else build_prompt(project, shot),
         seconds=gen,
         aspect_ratio="9:16",
         resolution=resolution,

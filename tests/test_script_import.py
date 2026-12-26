@@ -41,7 +41,7 @@ class ScriptImportTest(unittest.TestCase):
         self.assertEqual((s3.size, s3.lines[0].speaker, s3.lines[0].mode, s3.lines[0].text),
                          ("MS", "c02", "native", "阿哲，今年辛苦了，年終。"))
         self.assertEqual((s7.kind, s7.size), ("still", "INSERT"))
-        self.assertIn("春節排班表，初一到初七：阿哲", s7.notes)
+        self.assertIn("春節排班表／初一：阿哲", s7.notes)
         self.assertIn("S07、S13", out.getvalue())
 
     def test_mistakes_are_named(self):
@@ -84,6 +84,8 @@ class ScriptImportTest(unittest.TestCase):
                 ("| S01 | 4 |", "| S01 | 4-6 |", "要是一個數字"),
                 ("阿哲雙手接過紅包鞠躬", "接 S99：阿哲鞠躬", "「S99」不是前面的鏡號"),
                 ("- 臉與髮型（必填）", "- 髮型（必填）", "看不懂「髮型」"),
+                ("- 生成前確認：A", "- 生成前確認：直接做", "生成前確認要填 A 或 B"),
+                ("春節排班表／初一", "【春節排班表】／初一", "還有【】"),
                 ("- 對白聲音：A", "- 對白聲音：配音服務", "要填 A 或 B"),
                 ("- Flow 點數上限（選 A 必填）：300", "- Flow 點數上限（選 A 必填）：", "選 A 時一定要填"),
                 ("合計：86 秒", "合計：86 秒\n\n### 下集預告\n\n內容", "看不懂標題「下集預告」"),
@@ -158,6 +160,7 @@ class ScriptImportTest(unittest.TestCase):
         self.assertIn('阿哲 (voice: 年輕男生，偏低，講話慢; tone: 小聲) says in Taiwanese Mandarin: "等一下，初八是誰？"',
                       shots["S12"])
         self.assertIn("店長 (voice: 熱情，很會凹人; tone: 得意) says", shots["S08"])
+        self.assertIn("Avoid: watermark, logo, readable brand names, on-screen text", shots["S12"])  # not "avoid no logo"
 
     def test_every_field_goes_somewhere(self):
         """A mark in every field of the template: it reaches the prompts, or is one of the known others."""
@@ -195,6 +198,30 @@ class ScriptImportTest(unittest.TestCase):
         for action in ("阿哲對著手機前鏡頭比讚", "阿哲看著眼前鏡子裡的自己", "阿哲把字條貼上鏡子"):
             _, _, (ep,), _ = parse_script(EXAMPLE.replace("阿哲雙手接過紅包鞠躬", action))
             self.assertEqual((ep.shots[3].action, ep.shots[3].continue_from), (action, None))
+
+    def test_what_the_template_leaves_open(self):
+        cast = "| S04 | 4 | 便利商店 | 阿哲 | 阿哲雙手接過紅包鞠躬 | 阿哲〔感動〕：謝謝店長！ | 無 | "
+        self.assertIn(cast + "近景", EXAMPLE)
+        for camera, size, said in (("CU 慢推", "CU", False), ("半身，慢推", "MS", True), ("中景", "MS", False), ("", "MS", False)):
+            _, _, (ep,), notes = parse_script(EXAMPLE.replace(cast + "近景", cast + camera))
+            self.assertEqual((ep.shots[3].size, any("看不出鏡位" in n for n in notes)), (size, said), camera)
+        voice = next(x for x in EXAMPLE.splitlines() if x.startswith("- 聲音（選填）："))
+        light = next(x for x in EXAMPLE.splitlines() if x.startswith("- 光線與天氣（選填）："))
+        look = next(x for x in EXAMPLE.splitlines() if x.startswith("- 畫面風格（選填）："))
+        text = EXAMPLE
+        for line in (voice, light, look):
+            text = text.replace(line, line.split("：")[0] + "：無")
+        _, bible, _, _ = parse_script(text)
+        self.assertEqual(bible.characters[0].voice["style"], "老實，反應慢半拍")
+        self.assertNotIn("無", bible.locations[0].description + bible.style)
+        row = "| T1 | 【紙張／手機／告示】 | 【】 | 【印刷／手寫／手機訊息】 |"  # the template's own, not used
+        parse_script(EXAMPLE.replace("| T2 | 紙張 |", row.replace("T1", "T9") + "\n| T2 | 紙張 |"))
+        for old, new, said in (
+                ("| 店長得意地比讚 |", "| 接 S07：店長得意地比讚 |", "S07 是文字鏡頭"),
+                ("- Flow 點數上限（選 A 必填）：300", "- Flow 點數上限（選 A 必填）：1000/月", "整部作品的合計")):
+            self.assertIn(said, self.problems(old, new))
+        with self.assertRaisesRegex(ScriptError, "第 2 集：初八」寫在第 6 節"):
+            parse_script(EXAMPLE + "\n## 6. 交稿前檢查\n\n### 第 2 集：初八\n")
 
     def test_a_voice_from_outside_the_frame(self):
         old = "| S04 | 4 | 便利商店 | 阿哲 |"

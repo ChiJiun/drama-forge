@@ -18,7 +18,7 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
-from .schema import Bible, Episode, ProjectConfig, load_json, to_json
+from .schema import Bible, Episode, ProjectConfig, SchemaError, load_json, to_json
 
 SUBDIRS = ["refs", "episodes", "takes", "audio", "build", "out", "handoff/inbox", "log"]
 
@@ -58,16 +58,22 @@ class Project:
         path = Path(rel)
         return path if path.is_absolute() else self.root / path
 
-    def use_workflow(self, family: list[str]) -> str:
+    def use_workflow(self, family: list[str], **settings) -> str:
         """Put a provider of `family` first in video_providers, preferring the version already
-        listed. Only that key of project.json changes."""
+        listed. Only that key and `settings` change in project.json."""
         names = self.config.video_providers
         pick = next((n for n in names if n in family), family[0])
         self.config.video_providers = [pick] + [n for n in names if n != pick]
         path = self.p("project.json")
+        current = self.read_settings(self.root) == self.settings
         data = load_json(path)
         data["video_providers"] = self.config.video_providers
+        for k, v in settings.items():
+            setattr(self.config, k, v)
+            data[k] = v
         path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        if current:  # our own change; somebody else's before it must still be noticed
+            self.settings = self.read_settings(self.root)
         return pick
 
     # ---- episodes
@@ -78,7 +84,10 @@ class Project:
         return out
 
     def load_episode(self, n: int) -> Episode:
-        return Episode.from_dict(load_json(self.episode_path(n)))
+        ep = Episode.from_dict(load_json(self.episode_path(n)))
+        if ep.number != n:  # e.g. a copied file: it would be saved over the other episode
+            raise SchemaError(f"{self.episode_path(n).name} says \"number\": {ep.number}, it must be {n}")
+        return ep
 
     def save_episode(self, ep: Episode) -> None:
         self.episode_path(ep.number).write_text(to_json(ep), encoding="utf-8")

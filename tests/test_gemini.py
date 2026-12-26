@@ -155,7 +155,7 @@ class GeminiOmniTest(unittest.TestCase):
         root = Path(self.tmp.name) / "show"
         import_script(root, TEMPLATES / "script-example.md")
         p = Project.load(root)
-        p.config.video_providers, p.config.budget_usd = ["gemini-omni"], budget
+        p.config.video_providers, p.config.budget_usd, p.config.confirm_storyboard = ["gemini-omni"], budget, False
         for item in [*p.bible.characters, *p.bible.locations]:
             for ref in item.ref_images:
                 p.resolve(ref).write_bytes(b"x")
@@ -179,7 +179,8 @@ class GeminiOmniTest(unittest.TestCase):
             gen()
         self.assertEqual(c.creates, 1)  # not one per shot
         self.assertAlmostEqual(Ledger(p.root).total_cost() + committed_cost(p), 0.0928)  # and only counted once
-        self.assertEqual(next_steps(p)[0].kind, "human")
+        step = next_steps(p)[0]  # only the text cards, which are free, may go on
+        self.assertTrue(step.kind == "run" and step.command.endswith("--shots S07,S13"), step)
         with self.assertRaisesRegex(ProviderError, "budget"):
             gen()
         self.assertEqual(c.creates, 1)

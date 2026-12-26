@@ -1,7 +1,7 @@
 """Turn a filled-in templates/script-template.md into project.json, bible.json and episodes.
 
 Only the layout is read here (headings, "- label：value" lines, tables). Wording is kept as the
-writer wrote it; an agent may polish `action` afterwards (skills/shot-prompts.md).
+writer wrote it; an agent may polish `action` afterwards (short-drama-storyboard skill).
 Anything missing, over a limit or not understood is reported with its place, and nothing is
 written: a silently dropped line of dialogue would only show up after the clips were paid for.
 So every line of sections 1-5 has to end up somewhere: a heading, a field, a table row or a note
@@ -15,9 +15,11 @@ from pathlib import Path
 
 from .audio import READ_RATE
 from .project import Project
+from .providers.base import ProviderError
+from .providers.textcard import layout, parse_note
 from .schema import Bible, Episode, ProjectConfig, SchemaError, to_json, validate_episode
 
-WORKFLOWS = {"A": "flow", "B": "seedance-fal", "C": "gemini-omni"}
+WORKFLOWS = {"A": "flow", "B": "seedance-fal", "C": "gemini-omni", "D": "gemini-app"}
 # longest names first: 大特寫 contains 特寫
 SIZES = [("物件特寫", "INSERT"), ("大特寫", "ECU"), ("大遠景", "ELS"), ("中遠景", "MLS"), ("特寫", "CU"),
          ("近景", "MCU"), ("中景", "MS"), ("全景", "LS"), ("遠景", "LS"), ("過肩", "OTS"), ("主觀", "POV")]
@@ -28,7 +30,7 @@ NONE = {"", "無", "沒有", "-", "—"}
 MIN_SHOT, MAX_SHOT, MAX_CHARS = 3, 10, 2
 COLON = "[：:]"
 WORK = ["劇名", "一句話故事", "類型與語氣", "畫面風格", "這次要做的集數", "絕對不要出現的東西"]
-RULES = ["影片生成方式", "花費上限", "Flow點數上限", "每鏡最多重生幾次", "選版本", "審片", "對白聲音", "旁白", "音樂"]
+RULES = ["影片生成方式", "花費上限", "Flow點數上限", "每鏡最多重生幾次", "生成前確認", "選版本", "審片", "對白聲音", "旁白", "音樂"]
 PERSON = ["年齡、性別", "臉與髮型", "服裝", "一個辨識特徵", "個性與說話方式", "聲音"]
 PLACE = ["地點與時間", "一定要有的東西", "光線與天氣"]
 STORY = ["這集發生什麼事", "開頭3秒的鉤子", "結尾懸念"]
@@ -36,7 +38,8 @@ SHOT_COLUMNS = ["鏡", "秒", "場景", "人物", "畫面動作", "台詞", "文
 TEXT_COLUMNS = ["編號", "出現在", "確切內容", "樣式"]
 # what the template has in its 【】, besides 【】: still there means not filled in
 BLANKS = {"例：懸疑帶一點幽默", "例：寫實、深夜冷色日光燈、輕微底片顆粒", "例：左手腕紅繩", "例：年輕男生，偏低，講話慢",
-          "誰，遇到什麼事，想要什麼，什麼擋住他", "第 1 集／第 1–3 集", "A／B／C", "整部作品最多幾點", "預設 2 次",
+          "誰，遇到什麼事，想要什麼，什麼擋住他", "第 1 集／第 1–3 集", "A／B／C／D", "整部作品最多幾點", "預設 2 次",
+          "A. 先給我看定裝圖和分鏡（建議）／B. 直接生成到成片",
           "A. agent 自己選，最後給我看成片／B. 每集選好後先給我確認",
           "A. agent 抽影格檢查，聲音由我自己聽／B. 再把影片上傳 Gemini 檢查台詞與口型",
           "A. 影片模型直接講國語，不另外花錢／B. 配音服務，會另外收費，要先談好用哪家",
@@ -47,6 +50,7 @@ BLANKS = {"例：懸疑帶一點幽默", "例：寫實、深夜冷色日光燈�
 # the template's own notes (whole lines, compared without bullets and *): they say nothing about this drama
 PROSE = {
     "整集只選一種，混用時臉和色調容易跑掉。",
+    "整集只選一種，混用時臉和色調容易跑掉。中途要換帳號或換工具，一個指令就能搬過去。",
     "外型寫定後，整部劇不改；換裝請當成另一個造型另外寫一份。",
     "場景裡的海報、包裝、招牌預設不放可讀文字。需要觀眾讀懂的字寫在每集的「畫面文字」表。",
     "分鏡表（必填。鏡位、音效可留空）",
@@ -58,8 +62,10 @@ PROSE = {
     "畫面文字（觀眾必須讀懂的字才寫，一字不差）",
     "有文字的鏡頭請獨立一鏡，只拍那個東西，不放人物和台詞，至少 3 秒。這種鏡頭沒有聲音，音效寫在前後的鏡頭。",
     "每張建議 20 字以內；表格類只寫觀眾要看懂的那幾格。",
+    "換行用「／」。樣式寫「印刷表格」時，「初一：阿哲」會排成左右兩欄，例如：`春節排班表／初一：阿哲／初二：阿哲`。",
+    "字由程式用真字型排版，不會出現假字。",
 }
-ALSO = r"合計\s*[：:].*|分鏡表|畫面文字|\| *(?:影片生成方式|[A-C]\.) .*"  # the total, bare titles, the table of section 2
+ALSO = r"合計\s*[：:].*|分鏡表|畫面文字|\| *(?:影片生成方式|[A-D]\.) .*"  # the total, bare titles, the table of section 2
 BULLET = r"(?:[-*•·‧+－]|\d+[.)、])[ \t]*"
 INNER = r"(?i)(?<![a-z])(?:o\.?s\.?|v\.?o\.?)(?![a-z])|內心(?:$|[話獨ov，,、 ])|心想|心聲|心裡話|畫外音|^旁白"  # a voice the lips must not follow
 
@@ -158,7 +164,7 @@ def _tables(lines: list[str], bad: list[str], where: str) -> dict[str, list[dict
             continue
         if head[0] not in tables or re.fullmatch(r"[-: ]*", "".join(cells)):
             continue
-        if not any(cells[1:]):  # an unused row
+        if all(not c or c[:1] + c[-1:] == "【】" and (c[1:-1].strip() in BLANKS | {""}) for c in cells[1:]):  # an unused row
             continue
         at = f"{where} {cells[0] or '（沒有編號的一列）'}"
         if len(cells) != len(head):
@@ -216,6 +222,9 @@ def parse_script(text: str) -> tuple[ProjectConfig, Bible, list[Episode], list[s
             sections[m[0]] = sections.get(m[0], "") + "\n\n" + body
         elif not all(map(_skip, body.splitlines())):
             bad.append(f"看不懂標題「{heading[:30]}」，它下面的內容不會用到。要像範本一樣寫成「## 5. 分集劇本」，不需要就刪掉")
+    for n in "06":
+        for heading, _ in _parts(sections.get(n, ""), "###"):
+            bad.append(f"「{heading[:30]}」寫在第 {n} 節，那一節不會讀。集數要移到第 5 節，角色移到第 3 節，場景移到第 4 節")
     for n in "345":
         for line in re.split(r"^### ", sections.get(n, ""), maxsplit=1, flags=re.M)[0].splitlines():
             if not _skip(line):
@@ -226,6 +235,9 @@ def parse_script(text: str) -> tuple[ProjectConfig, Bible, list[Episode], list[s
             bad.append(f"{where}：「{label}」沒有填")
         return fields.get(label, "")
 
+    def optional(fields: dict[str, str], label: str) -> str:
+        return "" if _none(fields.get(label, "")) else fields[label]
+
     work, rules = _fields(sections.get("1", ""), WORK, bad, "作品設定"), _fields(sections.get("2", ""), RULES, bad, "事先授權")
     title = need(work, "劇名", "作品設定")
     for label in ("一句話故事", "類型與語氣", "這次要做的集數"):
@@ -234,12 +246,14 @@ def parse_script(text: str) -> tuple[ProjectConfig, Bible, list[Episode], list[s
     config = ProjectConfig(title=title, video_providers=[WORKFLOWS[letter]])
     if letter in "BC":
         config.final_resolution = "720p"  # the free upscale to 1080p is Flow's
+    if letter == "D":
+        config.image_providers = ["gemini-app"]
     money = rules.get("花費上限", "")
     if re.search(r"台幣|臺幣|NT|TWD", money, re.I) or ("元" in money and "美" not in money):
         bad.append(f"事先授權：花費上限要寫美元，現在是「{money}」")
     config.budget_usd = _number(money, bad, "事先授權的花費上限")
     for label in ("花費上限", "Flow點數上限"):
-        if re.search(r"每(?:一)?[集鏡天月]", rules.get(label, "")):
+        if re.search(r"(?:每|單|一|/|／)\s*[一個]?\s*(?:集|鏡|天|週|月|人)", rules.get(label, "")):
             bad.append(f"事先授權：{label}要寫整部作品的合計，現在是「{rules[label]}」")
     credits = _number(rules.get("Flow點數上限", ""), bad, "事先授權的 Flow 點數上限")
     config.flow_credits_available = int(credits) if credits is not None else None
@@ -251,6 +265,8 @@ def parse_script(text: str) -> tuple[ProjectConfig, Bible, list[Episode], list[s
     if letter == "A" and config.flow_credits_available is None:
         bad.append("事先授權：選 A 時一定要填「Flow 點數上限」")
     dubbed = _choice(rules, "對白聲音", "AB", bad) == "B"
+    config.visual_review = config.confirm_final = True
+    config.confirm_storyboard = _choice(rules, "生成前確認", "AB", bad) == "A"
     if _choice(rules, "選版本", "AB", bad) == "B":
         notes.append("選版本填 B：每集選好版本後，要先給使用者確認才組片")
     if _choice(rules, "審片", "AB", bad) == "B":
@@ -258,7 +274,7 @@ def parse_script(text: str) -> tuple[ProjectConfig, Bible, list[Episode], list[s
     if not _none(rules.get("音樂", "")):
         notes.append("音樂要手動放進專案，並在分鏡檔填 bgm")
 
-    def entries(section: str, known: list[str], labels: list[str], optional: list[str], kind: str,
+    def entries(section: str, known: list[str], labels: list[str], extra: list[str], kind: str,
                 prefix: str) -> dict[str, dict]:
         out: dict[str, dict] = {}
         for name, body in _parts(sections.get(section, ""), "###"):
@@ -268,7 +284,7 @@ def parse_script(text: str) -> tuple[ProjectConfig, Bible, list[Episode], list[s
                 if any(f.values()):
                     bad.append(f"{kind}：有一個填了內容，但「###」後面沒有寫名稱")
                 continue
-            words = [need(f, label, f"{kind}「{name}」") for label in labels] + [f.get(o, "") for o in optional]
+            words = [need(f, label, f"{kind}「{name}」") for label in labels] + [optional(f, x) for x in extra]
             if name in out:
                 bad.append(f"{kind}「{name}」重複")
             out[name] = {"id": f"{prefix}{len(out) + 1:02d}", "name": name,
@@ -282,7 +298,7 @@ def parse_script(text: str) -> tuple[ProjectConfig, Bible, list[Episode], list[s
     for p in people.values():
         manner = need(p["fields"], "個性與說話方式", f"角色「{p['name']}」")
         p["description"] += f"，個性與說話方式：{manner}" if manner else ""  # goes with every shot, also the silent ones
-    look = "，".join(w for w in (work.get("畫面風格", ""), work.get("類型與語氣", "")) if w)
+    look = "，".join(w for w in (optional(work, "畫面風格"), work.get("類型與語氣", "")) if w)
     avoid = work.get("絕對不要出現的東西", "")
     bible = Bible.from_dict({
         "style": STYLE + (f", {look}" if look else ""),
@@ -290,7 +306,7 @@ def parse_script(text: str) -> tuple[ProjectConfig, Bible, list[Episode], list[s
         "characters": [{"id": p["id"], "name": p["name"], "description": p["description"],
                         "ref_images": [f"refs/{p['id']}_sheet.png"],
                         "voice": {"provider": "mock", "voice": p["id"],
-                                  "style": p["fields"].get("聲音") or p["fields"].get("個性與說話方式", "")}}
+                                  "style": optional(p["fields"], "聲音") or p["fields"].get("個性與說話方式", "")}}
                        for p in people.values()],
         "locations": [{"id": p["id"], "name": p["name"], "description": p["description"],
                        "ref_images": [f"refs/{p['id']}_plate.png"]} for p in places.values()],
@@ -341,13 +357,24 @@ def parse_script(text: str) -> tuple[ProjectConfig, Bible, list[Episode], list[s
         bad += [f"{where}：{p}" for p in validate_episode(ep, bible, config.spec) if not any(x in p for x in said)]
         if any(s.kind == "still" for s in ep.shots):
             notes.append(f"{where}：文字鏡頭 {'、'.join(s.id for s in ep.shots if s.kind == 'still')} "
-                         "不送影片模型，要用排版圖製作")
+                         "用真字型排版，不送影片模型")
+            for s in ep.shots:
+                if s.kind == "still":
+                    try:
+                        layout(*(parse_note(s.notes) or ("", "", ["？"])))  # no line at all is reported by _shot
+                    except ProviderError as e:
+                        bad.append(f"{where} {s.id}：文字太多，或有一串字太長（例如網址），一張放不下。請拆成兩鏡或縮短（{e}）")
             if mute := [f"{s.id}「{s.sfx}」" for s in ep.shots if s.kind == "still" and s.sfx]:
                 notes.append(f"{where}：文字鏡頭沒有聲音，{'、'.join(mute)}要改放前後的鏡頭，或剪輯時另外加")
         if any(ln.mode == "vo" for s in ep.shots for ln in s.lines):
             notes.append(f"{where}：有配音台詞，要先在 bible.json 與 project.json 設定配音服務，"
                          "並照第 3 節的「聲音」替每個角色挑聲線")
+        cards = {s.id for s in ep.shots if s.kind == "still"}
         for s in ep.shots:
+            if s.continue_from in cards and s.id not in cards:
+                bad.append(f"{where} {s.id}：{s.continue_from} 是文字鏡頭，畫面接不起來。請改接更前面的人物鏡頭，或直接寫這一鏡的動作")
+            if s.camera and not any(k in s.camera for k, _ in SIZES) and s.kind != "still" and s.size == "MS":
+                notes.append(f"{where} {s.id}：看不出鏡位「{s.camera}」是哪一種景別，先當成中景；範本第 5 節有可以用的寫法")
             if off := [p["name"] for p in people.values() if p["id"] not in s.characters
                        and any(ln.speaker == p["id"] for ln in s.lines)]:
                 notes.append(f"{where} {s.id}：說話的「{'、'.join(off)}」不在這一鏡的人物欄，會當成畫面外的聲音")
@@ -467,11 +494,16 @@ def _shot(row: dict[str, str], where: str, people: dict, places: dict, texts: di
             bad.append(f"{where}：文字「{card}」在畫面文字表沒有內容")
         else:
             t = texts[card]
+            if not t["確切內容"].strip("／ "):
+                bad.append(f"{where}：文字「{card}」只有換行符號，沒有內容")
             note = f"TEXT {card} [{t.get('出現在', '')}/{t.get('樣式', '')}] {t['確切內容']}"
         if cast or lines:
             bad.append(f"{where}：文字鏡頭要獨立一鏡，不放人物和台詞")
+        if follows:
+            bad.append(f"{where}：文字鏡頭是另外排版的，不能接上一鏡，請拿掉「接 {follows}」")
     camera = row.get("鏡位", "")
-    size = "INSERT" if note else next((v for k, v in SIZES if k in camera), "MS")
+    size = "INSERT" if note else next((v for k, v in SIZES if k in camera), None) or \
+        next((v for _, v in SIZES if re.search(rf"(?<![A-Za-z]){v}(?![A-Za-z])", camera)), "MS")
     return {"id": sid, "duration": float(seconds), "size": size, "location": place["id"] if place else "",
             "characters": [people[n.strip()]["id"] for n in cast if n.strip() in people],
             "action": action, "camera": camera, "sfx": "" if _none(row.get("音效", "")) else row["音效"],

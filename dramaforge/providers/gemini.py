@@ -5,7 +5,7 @@
   GeminiImage       Nano Banana image models: character sheets and first frames.
   GeminiTTS         Gemini TTS: fixed prebuilt voice per character.
 
-Install the SDK with:  pip install google-genai
+Install the SDK with:  pip install "google-genai==2.31.*"  (what `_client` relies on is not the same in every version)
 
 Status: written against the public docs (Omni: Interactions API; image/TTS:
 generate_content). Not exercised against the live API in this repo yet; try one
@@ -36,12 +36,12 @@ def _client(once: bool = False):
     try:
         from google import genai  # type: ignore
     except ImportError as e:  # pragma: no cover
-        raise ProviderError("pip install google-genai") from e
+        raise ProviderError('pip install "google-genai==2.31.*"') from e
     key = env("GEMINI_API_KEY") or env("GOOGLE_API_KEY")
     if not key:
         raise ProviderError("set GEMINI_API_KEY")
-    return genai.Client(api_key=key, **({"http_options": {
-        "retry_options": {"attempts": -1}, "timeout": SUBMIT_TIMEOUT * 1000}} if once else {}))
+    return genai.Client(api_key=key, http_options={
+        "timeout": SUBMIT_TIMEOUT * 1000, **({"retry_options": {"attempts": -1}} if once else {})})
 
 
 def _sdk_installed() -> bool:
@@ -192,6 +192,7 @@ class GeminiOmniVideo:
 # ----------------------------------------------------------------------- image
 class GeminiImage:
     name = "gemini-image"
+    paid = True
     model = env("GEMINI_IMAGE_MODEL") or "gemini-2.5-flash-image"
 
     def available(self) -> bool:
@@ -223,6 +224,7 @@ class GeminiImage:
 # ----------------------------------------------------------------------- tts
 class GeminiTTS:
     name = "gemini-tts"
+    paid = True
     model = env("GEMINI_TTS_MODEL") or "gemini-2.5-flash-preview-tts"
 
     def available(self) -> bool:

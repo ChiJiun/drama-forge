@@ -36,7 +36,7 @@
 | 分鏡檢視 | `board`：一頁 HTML，縮圖、時間碼、景別、動作、台詞、供應商、審片結果，給人確認 |
 | 組時間軸 | 分鏡的順序與 `duration` 就是時間軸；`build` 一次輸出 |
 | 選不同模型 | `router`：檢查能力（長度、參考圖數、首尾影格、9:16、解析度）並估價；`workflow` 切換 Flow／Seedance，失敗就停下，不自動換 |
-| Skills | `skills/*.md`：可重用的 prompt 寫法、審片清單，agent 每次照著用 |
+| Skills | `.claude/skills/short-drama*`：總控、編劇、分鏡、美術、生成、審查、剪輯，agent 每次照著用 |
 | 匯出到剪映 | `build/epXX/` 有每鏡正規化後的片段、`subs.srt`、`vo.wav`，可直接拉進剪映或 DaVinci 精修 |
 
 ## 設計決定
@@ -65,7 +65,7 @@
 | 生成前 | `validate` 的提醒 | 參考圖缺檔、超過 Omni／Flow 上限（每角色 3 張、2 個角色）、特寫用配音、台詞講不完 |
 | 生成前 | `fit` | 用實際 TTS 長度把講不完的鏡頭拉長（只拉長不縮短） |
 | 每個 take | 自動審片 | 太短、不是 9:16、用到的片段裡有黑畫面或跳切 → 不採用並自動重生；畫面定格 → 提醒 |
-| 每個 take | 人／vision 模型 | `skills/review-checklist.md`：臉、手、服裝、辨識特徵、浮水印 |
+| 每個 take | 人／vision 模型 | `review` 指令＋`short-drama-review`：臉、手、服裝、辨識特徵、浮水印 |
 | 成片 | `build` 內建 `check` | H.264、1080×1920、24 fps、yuv420p、81–99 秒、有音軌 |
 
 ## 鏡頭接續

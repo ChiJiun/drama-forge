@@ -29,6 +29,7 @@ from dramaforge.providers.fal_seedance import VERSIONS, FalSeedanceVideo, build_
 from dramaforge.providers.gemini import GeminiOmniVideo
 from dramaforge.providers.mock import MockVideo
 from dramaforge.router import choose
+from dramaforge.schema import SchemaError
 
 POC = Path(__file__).resolve().parents[1] / "examples" / "poc"
 QUIET = lambda *_: None  # noqa: E731
@@ -193,6 +194,7 @@ class SeedanceTest(unittest.TestCase):
             self.gen("P01")
         self.assertEqual(len(fal.submits), 1)
         self.assertEqual(list(self.p.root.rglob(".*.fal-job")), [])
+        self.p.config.budget_usd = 100
         step = next_steps(self.p)[0]  # the others go on by themselves, this one doesn't
         self.assertEqual(step.kind, "run")
         self.assertNotIn("P01", step.command)
@@ -568,6 +570,58 @@ class SeedanceTest(unittest.TestCase):
         self.assertEqual(self.p.load_episode(1).shots[0].selected_take, "takes/ep01/P01/t02.mp4")
         self.assertEqual(len(fal.submits), 1)
 
+    def test_a_forced_run_that_stops_says_what_is_left(self):
+        fal, said = FakeFal(self.clip()), []
+        refused = urllib.error.HTTPError(Q, 403, "no balance", {}, io.BytesIO(b""))
+        real = fal.req
+
+        def req(url, body=None):
+            if body is not None and len(fal.submits) == 1:
+                raise refused
+            return real(url, body)
+        fal.req = req
+        with fal.patch(), self.assertRaises(AccountError):
+            generate_episode(self.p, self.ep, resolution="360p", takes=1, only=["P01", "P02", "P03"], force=True,
+                             log=said.append)
+        self.assertIn("`-e 1 --shots P02,P03`", said[-1])  # P01 is made and paid for
+
+    def test_copied_episode_file_never_overwrites_the_first(self):
+        shutil.copyfile(self.p.episode_path(1), self.p.episode_path(2))
+        with self.assertRaisesRegex(SchemaError, "it must be 2"):
+            self.p.load_episode(2)
+
+    def test_paid_job_of_a_renamed_shot_is_mentioned(self):
+        fal = FakeFal(self.clip())
+        fal.download_error = TimeoutError("slow")
+        with fal.patch():
+            self.gen("P01")
+        self.saved(lambda ep: setattr(ep.shots[0], "id", "P01b"))
+        self.assertIn("P01 left the shot list", next_steps(self.p)[0].what)
+
+    def test_request_id_is_told_when_the_job_file_cannot_be_written(self):
+        fal, real, calls = FakeFal(), fal_seedance.write_job, []
+
+        def write(path, job):
+            calls.append(1)
+            if len(calls) == 2:
+                raise PermissionError("locked")
+            real(path, job)
+        with fal.patch(), mock.patch.object(fal_seedance, "write_job", write), \
+                self.assertRaisesRegex(ProviderError, "request r1-"):
+            self.gen("P01")
+
+    def test_pick_made_while_fit_works_is_kept(self):
+        def fit(project, ep):
+            self.saved(lambda ep: setattr(ep.shots[0], "selected_take", "takes/ep01/P01/t01.mp4"))
+            old = ep.shots[1].duration
+            ep.shots[1].duration = old + 1
+            return [(ep.shots[1].id, old, old + 1)]
+        before = self.ep.shots[1].duration
+        with mock.patch("dramaforge.cli.fit_durations", fit), contextlib.redirect_stdout(io.StringIO()):
+            main(["fit", str(self.p.root), "-e", "1", "--apply"])
+        now = self.p.load_episode(1).shots
+        self.assertEqual((now[0].selected_take, now[1].duration), ("takes/ep01/P01/t01.mp4", before + 1))
+
     def test_no_paid_retry_once_the_user_picked_a_take(self):
         self.assertEqual(self.p.config.auto_retry, 1)
         bad, none, t01, t02 = ["hard cut"], None, "takes/ep01/P01/t01.mp4", "takes/ep01/P01/t02.mp4"
@@ -841,6 +895,10 @@ class SeedanceTest(unittest.TestCase):
 
     def test_next_uses_the_key_when_there_is_one_and_stops_when_not(self):
         step = next_steps(self.p)[0]
+        self.assertEqual(step.kind, "human")
+        self.assertIn("No spending limit", step.what)
+        self.p.config.budget_usd = 100
+        step = next_steps(self.p)[0]
         self.assertEqual(step.kind, "run")
         self.assertIn("at most US$", step.what)
         self.assertIn("gen", step.command)
@@ -877,6 +935,8 @@ class SeedanceTest(unittest.TestCase):
     def test_one_impossible_shot_does_not_hold_up_the_rest(self):
         self.p.config.video_providers = ["flow"]
         self.ep.shots[0].kind = "still"
+        self.ep.shots[0].notes = "TEXT T1 [紙張/印刷] 內容"
+        self.ep.shots[0].provider = "flow"  # which cannot make one
         self.p.save_episode(self.ep)
         step = next_steps(self.p)[0]
         self.assertEqual(step.kind, "run")

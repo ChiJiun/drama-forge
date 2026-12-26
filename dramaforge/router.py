@@ -52,6 +52,8 @@ def _price(project: Project, prov, resolution: str, seconds: float) -> float | N
 def candidates(project: Project, shot: Shot) -> list[str]:
     if shot.provider:
         return [shot.provider]
+    if shot.kind == "still":  # writing: typeset here, never sent to a video model
+        return ["textcard"]
     names = list(project.config.video_providers)
     return names if project.config.route_strategy == "cheapest" else names[:1]
 

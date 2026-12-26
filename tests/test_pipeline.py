@@ -103,6 +103,15 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual(changed[0][0], s.id)
         self.assertGreater(s.duration, old)
 
+    def test_fit_leaves_lines_the_video_model_speaks(self):
+        from dramaforge.audio import READ_RATE, fit_durations
+        ep = self.p.load_episode(1)
+        for s in ep.shots:  # as much as `import` allows in every shot
+            s.lines = s.lines[:1]
+            for ln in s.lines:
+                ln.mode, ln.start, ln.text = "native", 0.0, "字" * int(s.duration * READ_RATE)
+        self.assertEqual(fit_durations(self.p, ep), [])
+
     def test_banned_term_is_reported(self):
         ep = self.p.load_episode(1)
         ep.shots[0].action += " with a 7-Eleven sign"
@@ -163,6 +172,11 @@ class PipelineTest(unittest.TestCase):
         self.assertTrue(all(s.selected_take for s in ep.shots))
         self.assertEqual(len(make_upscale_cards(self.p, [1])), 3)
         fake_downloads("upscaled_", "1080x1920")
+        r = ingest(self.p, dl)  # these three clips are the same test picture: nobody can tell which is which
+        self.assertEqual(r.matched, [])
+        self.assertIn("look almost the same", r.stopped)
+        for c, f in zip(todo(load_cards(self.p)), sorted(dl.glob("upscaled_*"))):
+            f.rename(dl / f"{c['card']}.mp4")
         ingest(self.p, dl)
         ep = self.p.load_episode(1)
         self.assertTrue(ep.shots[0].selected_take.endswith("t01_1080p.mp4"))
