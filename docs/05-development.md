@@ -80,7 +80,8 @@ python -m dramaforge archive myshow             # 過程檔 zip
   自動重試途中使用者已手動選片，就不再付費重試；送出結果不明時，第一次就停下整批。
 - 劇本匯入：`import` 會檢查欄位、台詞長度與秒數，第 1–5 節的每一行都要有去處（欄位、表格或範本自己的說明），有問題就列出來、不寫檔。範本的說明文字改了，`script_import.py` 的 `PROSE` 也要跟著改。有畫面文字的鏡頭標成 `still`，由 `textcard` 用真字型排版，不送影片模型，不花錢。
 - 一路執行：`run` 會連續執行 `next` 的指令，停在瀏覽器、審片、使用者同意三種關卡。範例劇本用 mock 從 `import` 跑到規格合格的成片。
-- 搬移：`workflow` 可換工具和帳號名稱，未完成的卡會跟著改，素材整理到 `handoff/pack/`。**Gemini App 的卡沒有在真的網頁上做過**；官方說明沒寫有沒有可見浮水印，第一支要先檢查。
+- 升級 1080p 的下載用畫面指紋對應（`media.fingerprint`，每秒 2 格的縮圖）；門檻在 `flow_batch._Originals`，還沒用真的 Flow 升級檔校準。
+- 搬移：`workflow` 可換工具、帳號名稱和花費上限，未完成的卡會跟著改，素材整理到 `handoff/pack/`。**Gemini App 的卡沒有在真的網頁上做過**；官方說明沒寫有沒有可見浮水印，第一支要先檢查。
 - Gemini Omni：請求欄位已照官方文件與 google-genai 2.31.0 的型別修正，用假的 client 測過，**還沒用真金鑰驗證**。它不像 Seedance 有 `.fal-job` 可以重新收件：送出前先留下 `.tNN.sent`，記帳後才刪；沒拿到影片（斷線、逾時、下載失敗）時，會把估計費用計入預算並停下整批，再由人到 Google 後台確認。`gen` 等待時被中斷，下一次 `next` 會先補記這筆費用，不會直接再買。
 - 影片檔不在 git 裡，換機器時要把專案的 `takes/` 一起複製過去才能 `build`。
 
@@ -128,5 +129,5 @@ Flow 沒有 API，也沒有「存到雲端硬碟」。雲端瀏覽器下載的�
 
 ## 7. 給 agent 的規則重點
 - 不要在 commit / PR 留 Claude 署名。合併後刪掉不需要的分支與 worktree。
-- 付費影片：使用者設了 `FAL_KEY` 並切到 Seedance，就可在 `budget_usd` 內使用；其他付費 API（圖片、TTS）先問。Flow 用額度前在報告寫預計點數。
+- 付費影片：使用者設了 `FAL_KEY` 並切到 Seedance，就可在 `budget_usd` 內使用，沒設上限時 `run` 先問；其他付費 API（圖片、TTS）先問。Flow 用額度前在報告寫預計點數。
 - 每次生成都要進 ledger，比賽可要求 14 天內交 prompt 與中間檔。

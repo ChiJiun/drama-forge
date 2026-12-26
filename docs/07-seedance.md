@@ -11,14 +11,14 @@
 1. 到 fal.ai 開帳號取得金鑰，設成環境變數（不要寫進任何檔案）：
    - PowerShell：`$env:FAL_KEY = "..."`
    - bash：`export FAL_KEY=...`
-2. `python -m dramaforge workflow myshow seedance` 切換流程（也可以填版本名稱，如 `seedance-2.5-fal`）。
-   它只改 `project.json` 的 `video_providers`：第一個是使用中的流程，後面是備用。
+2. `python -m dramaforge workflow myshow seedance --budget 10` 切換流程，並設定整部最多花幾美元（也可以填版本名稱，如 `seedance-2.5-fal`）。
+   它只改 `project.json` 的 `video_providers` 和 `budget_usd`。`video_providers` 的第一個是使用中的流程，後面是備用。
 3. 在 `project.json` 設定解析度和預算：
 
 ```jsonc
 "draft_resolution": "360p",   // 不用改：會自動往上取該模型有的最低解析度；改成 480p 的話，換回 Flow 會變 720p（三倍點數）
 "final_resolution": "720p",
-"budget_usd": 10              // 建議一定要設；已花費加已送出的工作會超過時就停，不會再送出
+"budget_usd": 10              // 就是 --budget；沒設時 run 會停下來問；已花費加已送出的工作會超過時就停，不會再送出
 ```
 
 4. `python -m dramaforge plan myshow -e 1` 看估價。
@@ -33,7 +33,7 @@
 - 有 `FAL_KEY` 且流程是 Seedance 時，`next` 會直接給付費的 `[run] gen`，附上估價與最多會花多少（含自動重試）。
 - 沒有金鑰、fal 拒絕金鑰或餘額用完、`budget_usd` 不夠：停下來，不會換到別的模型或別的流程。
 - 每鏡最多自動付費「`takes_per_shot` + `auto_retry`」次，都不能用就停在 `[human]`，由使用者決定要不要再付。
-- 沒設 `budget_usd` 時，上限就是 fal 帳戶餘額。
+- 沒設 `budget_usd` 時，`next`／`run` 會停在 `[human]` 問上限，不會自己開始。直接執行 `gen` 仍然可以，那時上限就是 fal 帳戶餘額。
 
 ## 可選版本
 

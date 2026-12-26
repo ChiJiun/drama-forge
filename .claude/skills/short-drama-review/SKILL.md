@@ -61,7 +61,7 @@ python -m dramaforge review 專案 -e N S03 pass
 python -m dramaforge review 專案 -e N S05 fail --note "櫃檯海報有假字"
 ```
 
-`fail` 會取消選用這一版，下次 `run` 自動重生。只有「必須重生」和使用者不願保留的「建議重生」才記 `fail`；其他記 `pass`，並用 `--note` 寫下問題。
+`fail` 會取消選用這一版，下次 `run` 自動重生（付費鏡頭會先問使用者）。只有「必須重生」和使用者不願保留的「建議重生」才記 `fail`；其他記 `pass`，並用 `--note` 寫下問題。
 影格看不出動作流暢度和聲音。要檢查台詞、口型時，照 [references/video-review.md](references/video-review.md) 的第 3 關；沒做就寫「聲音未檢查」。
 
 ## 片段和成片：怎麼處理

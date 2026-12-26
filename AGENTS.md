@@ -78,12 +78,14 @@ dramaforge workflow PROJECT --account 帳號B --credits 1000   # 換 Flow 帳號
 | 用完時 | 瀏覽器 agent 停下回報 | `gen` 停下，`next` 給 `[human]` |
 
 - **有額度就用，沒有就停**：使用者設了 `FAL_KEY` 並切到 Seedance，就代表同意在 `budget_usd` 內花費，不用每鏡再問。
+  沒設 `budget_usd` 時 `run` 會先停下來問上限，用 `workflow PROJECT --budget 美元` 設定；agent 不要自己填數字。
   沒有金鑰、餘額或預算用完時停下來回報；**agent 不要自己切換流程**，由使用者決定。
 - 每個付費鏡頭 `next` 只會自動跑一次（含 `auto_retry` 重試）；沒有可用版本就交給使用者看。
 - 切換時，沒做完的工作卡會改給新工具或新帳號，素材整理到 `handoff/pack/`；新帳號先上傳這個資料夾。
 - 切換後會先收已經做好的東西：付過錢的 Seedance 工作、已下載的 Flow 影片，都不會重做。
 - 切換後 Flow 收件若說無法依下載順序判斷，就把卡片名稱（如 `ep01_S03_t01`）放進檔名再 `ingest`。
 - 同一專案一次只能跑一個 `gen`。執行中可以 `select` 或改分鏡，以檔案裡最新的為準；改了 `project.json`（含切換流程）或 `bible.json` 會在這一鏡做完後停下。
+- 升級 1080p 的下載不用改名、也不用照順序，程式會看畫面對應到原本的片段；太像分不出來時會停下，再把卡片名稱放進檔名。
 - `.fal-job` 和 `.sent` 是已付費的工作紀錄，不要自己刪。只換某一鏡就在分鏡填 `provider`。
 - 同一集盡量不混用，臉和色調會跑掉。版本與價格見 `docs/07-seedance.md`。
 - 這裡只管影片。`image_providers`、`tts_providers` 若設成付費服務（gemini、elevenlabs），`refs`、`fit`、`build`

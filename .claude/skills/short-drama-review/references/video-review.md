@@ -57,7 +57,7 @@
 | 動作怪 | 拆成兩鏡，或把動作寫得更單純 |
 | `unsure` | 交給使用者看，不算通過 |
 
-- 不過就 `review PROJECT -e N SYY fail --note "原因"`，再 `run`，會自動重生。每次只改一個原因，才知道有沒有效。
+- 不過就 `review PROJECT -e N SYY fail --note "原因"`，再 `run`，會自動重生（付費鏡頭會先問使用者）。每次只改一個原因，才知道有沒有效。
 - 重生次數與點數以劇本第 2 節的授權為上限；到上限仍不過，就停下來，把最好的一版和問題給使用者看。
 - 影格的結果由 `review` 存成 `log/reviews/<take>.json`。第 3 關的 JSON 另存成 `log/reviews/<take>_av.json`，隨過程檔一起封存。
 

@@ -81,13 +81,15 @@ python -m dramaforge run myshow --from ~/Downloads    # 先收下載好的影片
 ```bash
 python -m dramaforge workflow myshow --account 帳號B --credits 1000   # 換另一個 Flow 帳號
 python -m dramaforge workflow myshow gemini-app                      # 改用 Gemini App
-python -m dramaforge workflow myshow seedance                        # 改用 Seedance（按秒收費，要 FAL_KEY）
+python -m dramaforge workflow myshow seedance --budget 15            # 改用 Seedance（按秒收費，要 FAL_KEY），整部最多花 15 美元
 ```
 
 - 做好的影片都在你的電腦，不用搬也不用重做。
 - 沒做完的工作卡會自動改成新工具的格式。
 - 角色圖、場景圖和固定描述會整理到 `handoff/pack/`，新帳號把這個資料夾上傳就能接著做。
 - 每支影片是哪個工具、哪個帳號做的都有紀錄，交過程檔時找得到。
+- 免費升級 1080p 要回到做那支影片的帳號。可以分次做，下載後程式會看畫面對應，不怕順序不同。
+- 用付費工具但沒設 `--budget` 時，`run` 會先停下來問你上限。
 - 切換前先用 `run --from` 收完已下載的影片。同一集盡量用同一個工具，臉和色調比較一致。
 
 `--account` 只是好認的名稱，不要填信箱或密碼；登入由你自己做。要同時登入兩個 Google 帳號，可以用兩個 Chrome 個人資料。

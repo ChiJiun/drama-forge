@@ -55,11 +55,12 @@ python -m dramaforge run 專案資料夾 --from ~/Downloads       # 先收下載
 ```bash
 python -m dramaforge workflow 專案資料夾 --account 帳號B --credits 1000   # 換 Flow 帳號
 python -m dramaforge workflow 專案資料夾 gemini-app                      # 改用 Gemini App
-python -m dramaforge workflow 專案資料夾 seedance                        # 改用 Seedance（按秒收費）
+python -m dramaforge workflow 專案資料夾 seedance --budget 15            # 改用 Seedance（按秒收費），整部最多 15 美元
 ```
 
 - 做好的片段留著用，沒做完的工作卡會自動改給新工具。
 - **先收再切**：已經下載的影片先 `run --from` 收進來，來源紀錄才不會記錯。
+- 換到付費工具前先問使用者整部最多花多少，填在 `--budget`。沒填的話 `run` 會停下來問。
 - 只有使用者能決定切換，也只有使用者能登入。`--account` 只是好認的名稱，不要填信箱或密碼。
 - 同一集中途換工具，臉和色調可能會跑掉。能撐到一集做完再換最好。
 
