@@ -31,7 +31,7 @@ WORD = re.compile(  # what a line break may not cut
     rf"|[!-~]+{_UNIT}?|[０-９]+(?:[－．：，][０-９]+)*{_UNIT}?|[{_HAN}]+|[^!-~]) ?[{BREAK_AFTER}」』）》〉】〕”]*")
 
 
-ITEM = re.compile(r"[（(]?[0-9０-９一二三四五六七八九十]+[.．、)）]|第[0-9０-９一二三四五六七八九十]+[條項點則][ ：:，、]|[-‧・•●①-⑳]")  # the first of a list, not a headline
+ITEM = re.compile(r"[（(]?[0-9０-９一二三四五六七八九十]+(?:[、)）]|[.．](?![0-9０-９]))|第[0-9０-９一二三四五六七八九十]+[條項點則][ ：:，、]|[-－‧・•●★☆◆◇■□▲※✓①-⑳]")  # the first of a list, not a headline
 
 
 def parse_note(notes: str) -> tuple[str, str, list[str]] | None:
@@ -184,7 +184,10 @@ def layout(carrier: str, style: str, lines: list[str]) -> _Ass:
     if len(pairs) == 1 and not heads and pairs[0].split("：")[0].find("，") > 0:  # 標題，左欄：右欄
         head, pairs[0] = pairs[0].split("，", 1)
         heads = [head]
-    cells = [[c.strip() for c in ln.split("：", 1)] for ln in pairs]
+    cells = []
+    for ln in pairs:  # at the first colon that isn't in a time: 22：00～06：00：阿哲
+        colon = re.search(r"(?<![0-9０-９])：|：(?![0-9０-９])", ln) or re.search("：", ln)
+        cells.append([ln[:colon.start()].strip(), ln[colon.end():].strip()])
     title, head_rows = _fit(heads, 780, 330, 96) if pairs and heads else (0, [])
     small, foot_rows = _fit(feet, 780, 240, 60) if pairs and feet else (0, [])
     rest = int((len(head_rows) * title + len(foot_rows) * small) * 1.5) + 200 + 30 * bool(feet)  # all but the table

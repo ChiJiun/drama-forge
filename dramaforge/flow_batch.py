@@ -61,9 +61,11 @@ def _needed(project: Project, c: dict, episodes: dict) -> bool:
     card was written: making it would waste credits. An upscale is for the picked take only."""
     if c["type"] == "upscale" and not project.config.flow_upscale:
         return False
-    if c["type"] == "image":  # of somebody or some place still in the bible
-        return any(c["card"] in (f"img_{x.id}_sheet", f"img_{x.id}_plate")
-                   for x in [*project.bible.characters, *project.bible.locations])
+    if c["type"] == "image":  # of somebody or some place still in the bible, without a picture from elsewhere
+        x = next((x for x in [*project.bible.characters, *project.bible.locations]
+                  if c["card"] in (f"img_{x.id}_sheet", f"img_{x.id}_plate")), None)
+        return x is not None and (not x.ref_images or c["target"] in x.ref_images
+                                  or not all(project.resolve(r).exists() for r in x.ref_images))
     if c["type"] == "upscale":
         n, shot_id = c["episode"], c["shot"]
     else:
@@ -252,6 +254,17 @@ def account_label(project: Project, c: dict) -> str:
     return "最早的帳號（當時沒有取名）" if project.config.account else ""
 
 
+def _which(project: Project, c: dict) -> int:
+    """The how-manieth clip of its shot that account made: other tools and accounts count the takes on."""
+    source, n = project.resolve(c["source"]), 0
+    for side in sorted(source.parent.glob("t[0-9][0-9].json")):
+        meta = json.loads(side.read_text(encoding="utf-8"))
+        n += meta.get("provider") == "flow" and (meta.get("raw") or {}).get("account", "") == c.get("account", "")
+        if side.stem == source.stem:
+            break
+    return max(n, 1)
+
+
 def _action(prompt: str) -> str:
     """The part of a prompt that tells one shot from another; the start is the same style text for all."""
     text = prompt.partition("Action: ")[2] or prompt
@@ -281,7 +294,7 @@ def write_batch(project: Project, work: list[dict], credits: float, names: bool 
         if c["type"] == "upscale":
             lines += [f"### {i}. {c['card']}", "",
                       f"- 在 Flow {account_label(project, c)}找到這個鏡頭：prompt 裡有「{_action(c['prompt'])}」；"
-                      f"同一鏡做過好幾次時，是第 {int(c['card'].rsplit('_t', 1)[1])} 次做的那一支",
+                      f"同一鏡做過好幾次時，是這個帳號第 {_which(project, c)} 次做的那一支",
                       f"- Upscale → {s['resolution']}（0 點），下載", ""]
             continue
         head = (f"- {s['mode']} · {s['aspect_ratio']} · {s['duration_seconds']} 秒 · {s['resolution']}"

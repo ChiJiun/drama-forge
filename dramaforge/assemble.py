@@ -41,6 +41,7 @@ def normalize_clip(src: Path, dst: Path, *, start: float, duration: float, spec:
     else:
         vf = (f"scale={W}:{H}:force_original_aspect_ratio=increase:flags=lanczos,"
               f"crop={W}:{H},fps={spec.fps},setsar=1,format=yuv420p")
+    vf += f",tpad=stop_mode=clone:stop_duration={duration:.3f}"  # a clip that is too short: hold its last frame
     cmd = ["ffmpeg", "-y", "-loglevel", "error", "-ss", f"{start:.3f}", "-i", str(src)]
     if not has_audio:
         cmd += ["-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000"]

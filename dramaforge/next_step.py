@@ -28,7 +28,7 @@ from .providers.base import ProviderError, env, resolution_lines
 from .providers.flow_handoff import HANDOFF
 from .providers.fal_seedance import job_blocked, job_stuck
 from .review import approved, failed_looks, not_looked_at, outdated_cards, refused_cards
-from .router import choose
+from .router import _price as price, candidates, choose
 from .schema import SchemaError, Shot, validate_episode
 
 
@@ -58,23 +58,45 @@ def _inbox_steps(project: Project, clips: list[dict]) -> list[Step]:
             for n, ids in sorted(by_ep.items()) if ids]
 
 
+def _paid_try(project: Project, n: int, shot: Shot, resolution: str) -> tuple[str, float | None] | None:
+    """(resolution, US$) of one try with the tool in use, also when its key isn't set here; None when it is free."""
+    c = choose(project, n, shot, resolution)
+    if c.provider:
+        return (c.resolution, c.est_cost) if c.paid else None
+    for name in candidates(project, shot):
+        prov = video_provider(name, project.root)
+        res, seconds = prov.caps.fit_resolution(resolution), prov.caps.fit_duration(shot.duration)
+        if res and seconds and any(prov.caps.usd_per_second.values()):
+            return res, price(project, prov, res, seconds)
+    return None
+
+
 def _remade(project: Project, n: int, shot: Shot) -> bool:
-    """The last paid clip of the shot, or the one on its way, is in the final resolution and not a draft."""
-    draft, final = (choose(project, n, shot, r) for r in (project.config.draft_resolution, project.config.final_resolution))
-    if not (final.paid and draft.resolution) or resolution_lines(final.resolution) <= resolution_lines(draft.resolution):
-        return False
-    made = [r for r in Ledger(project.root).entries() if r.get("kind") == "video" and r["episode"] == n
-            and r["shot"] == shot.id and r["tool"] == final.provider]
+    """The last paid clip of the shot, or the one on its way, was more than a draft. Says what was made and nothing
+    else: whichever tool made it, whichever is in use now and whether its key is set."""
     job = open_job(project, n, shot)
-    res = ((job[1] if job else made[-1] if made else {}).get("request") or {}).get("resolution")
-    return bool(res) and resolution_lines(res) > resolution_lines(draft.resolution)
+    rows = [{**job[1], "tool": job[1].get("provider")}] if job else []
+    rows += [r for r in reversed(Ledger(project.root).entries())
+             if r.get("kind") == "video" and r["episode"] == n and r["shot"] == shot.id]
+    for r in rows:
+        try:
+            caps = video_provider(r.get("tool"), project.root).caps
+        except ProviderError:
+            continue
+        res = (r.get("request") or {}).get("resolution")
+        if res and any(caps.usd_per_second.values()):
+            draft = caps.fit_resolution(project.config.draft_resolution)
+            return bool(draft) and resolution_lines(res) > resolution_lines(draft)
+    return False
 
 
 def _one_go(project: Project, n: int, shots: list[Shot]) -> tuple[list[Shot], str]:
     """(the shots one `gen` can make, its option): a shot already remade in the final resolution never goes back
     to a draft. Drafts come first, except those that go on from a shot that has to be remade.
     Every `gen` command this file hands out for filmed shots goes through here."""
-    remade = {s.id for s in shots if _remade(project, n, s)}
+    conf = project.config
+    paid = {s.id: [_paid_try(project, n, s, r) for r in (conf.draft_resolution, conf.final_resolution)] for s in shots}
+    remade = {s.id for s in shots if all(paid[s.id]) and paid[s.id][0][0] != paid[s.id][1][0] and _remade(project, n, s)}
     behind = set(remade)
     for _ in shots:
         behind |= {s.id for s in shots if s.continue_from in behind}
@@ -85,8 +107,8 @@ def _one_go(project: Project, n: int, shots: list[Shot]) -> tuple[list[Shot], st
 def _price(project: Project, n: int, shots: list[Shot], final: str) -> str:
     """What one try costs, to be said wherever a person is asked to run it; empty when it is free."""
     conf = project.config
-    paid = [c for s in shots if (c := choose(project, n, s, conf.final_resolution if final else conf.draft_resolution)).paid]
-    return f" ({paid[0].resolution}, about US${sum(c.est_cost or 0 for c in paid):.2f} a try)" if paid else ""
+    paid = [x for s in shots if (x := _paid_try(project, n, s, conf.final_resolution if final else conf.draft_resolution))]
+    return f" ({paid[0][0]}, about US${sum(cost or 0 for _, cost in paid):.2f} a try)" if paid else ""
 
 
 def _job_step(project: Project, ep) -> Step | None:
@@ -138,9 +160,9 @@ def _gen_step(project: Project, n: int, shots: list) -> Step:
             held[s.id] = f"the workflow in use can't do {s.id} -> {'; '.join(c.reasons)}"
         elif c.paid and account and rows[-1]["tool"] == c.provider:
             held[s.id] = f"{c.provider} stopped: {rows[-1]['extra']['error'][:200]}. Fix that, then run"
-        elif c.paid and any(r["episode"] == n and r["shot"] == s.id and r["tool"] == c.provider
+        elif c.paid and any(r["episode"] == n and r["shot"] == s.id and (final or r["tool"] == c.provider)
                             and ((x := r.get("extra") or {}).get("account") is not True or x.get("charged")) for r in rows):
-            held[s.id] = (f"{s.id} already had a paid try with {c.provider} and has no selected take; look at "
+            held[s.id] = (f"{s.id} already had a paid try{'' if final else f' with {c.provider}'} and has no selected take; look at "
                           "`dramaforge takes`, then `select` one, change the shot, or run this to pay for a new try")
         elif s.continue_from in held:  # it has to wait too
             held[s.id] = held[s.continue_from]
@@ -347,7 +369,8 @@ def next_steps(project: Project, episode: int | None = None) -> list[Step]:
                               "change the line breaks (／) or the style in the shot's `notes`, or set your own picture as "
                               "`first_frame`. The words themselves belong to the user. Then run", f"dramaforge run {P}"))
             return steps
-        tired = [s for s in pending if failed_looks(project, n, s) > max(0, project.config.auto_retry)]
+        open_ids = {s.id for s in pending}  # one that goes on from another has to wait for that one
+        tired = [s for s in pending if s.continue_from not in open_ids and failed_looks(project, n, s) > max(0, project.config.auto_retry)]
         if tired:
             tired, final = _one_go(project, n, tired)
             steps.append(Step("human", f"ep{n:02d}: {', '.join(s.id for s in tired)} failed the look {project.config.auto_retry + 1} "

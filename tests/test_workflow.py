@@ -14,7 +14,7 @@ from dramaforge.cli import main
 from dramaforge.flow_batch import load_cards, todo
 from dramaforge.generate import generate_episode, review_take
 from dramaforge.ledger import Ledger
-from dramaforge.media import MediaError, fingerprint, run, summary, unlike
+from dramaforge.media import MediaError, fingerprint, probe, run, summary, unlike
 from dramaforge.next_step import next_steps
 from dramaforge.project import Project
 from dramaforge.providers.base import ProviderError, VideoRequest
@@ -380,6 +380,8 @@ class WorkflowTest(unittest.TestCase):
         self.assertNotIn("held", self.cli("select", "-e", "1", "P01", "t01"))
         self.assertIn("last frame is held", self.cli("select", "-e", "1", "P01", "t01", "--trim", "3"))
         self.assertIn("last frame is held", self.cli("build", "-e", "1"))
+        streams = probe(self.p.p("out", "ep01_final.mp4"))["streams"]  # held to the end, also in the last shot
+        self.assertLess(abs(float(streams[0]["duration"]) - float(streams[1]["duration"])), 0.1)
         for bad in ("60", "-1"):
             with self.assertRaisesRegex(SystemExit, "error: "):
                 self.cli("select", "-e", "1", "P01", "t01", "--trim", bad)
@@ -478,6 +480,44 @@ class WorkflowTest(unittest.TestCase):
                            encoding="utf-8")
             step = next_steps(self.p)[0]
             self.assertIn("P01 --final", step.command)
+            job.unlink()
+
+            def says_720p():
+                step = next_steps(self.p)[0]
+                self.assertEqual(step.kind, "human", step)
+                self.assertIn("(720p, about US$", step.what)
+                self.assertIn("--final --shots P01", step.command)
+            with mock.patch.dict(os.environ, {"FAL_KEY": ""}):  # a terminal without the key
+                self.assertIn("(720p, about US$", next_steps(self.p)[0].what)
+                self.assertIn("--final --shots P01", next_steps(self.p)[0].command)
+            for shot in self.ep.shots[:3]:
+                shot.selected_take = None
+            self.p.save_episode(self.ep)
+            says_720p()
+            with mock.patch.dict(os.environ, {"FAL_KEY": ""}):
+                says_720p()
+            self.settings(video_providers=["seedance-2.5-fal"])  # another paid tool: asks, and stays at 720p
+            says_720p()
+            self.settings(video_providers=["flow"])  # nothing to pay: no option needed
+            self.assertNotIn("--final", next_steps(self.p)[0].command)
+
+    def test_a_tired_shot_waits_for_the_one_it_goes_on_from(self):
+        self.keep("P04", "P05")
+        self.pictures()
+        self.p.p("log", "reviews").mkdir(parents=True, exist_ok=True)
+        for i in range(3):
+            self.p.p("log", "reviews", f"ep01_P05_t0{i}.json").write_text('{"verdict": "fail"}', encoding="utf-8")
+        self.assertIn("P04", next_steps(self.p)[0].what)
+        self.assertEqual(next_steps(self.p)[0].kind, "run")
+
+    def test_own_pictures_make_the_open_cards_unnecessary(self):
+        self.cli("refs")
+        self.assertEqual(next_steps(self.p)[0].kind, "browser")
+        f = self.root / "bible.json"
+        f.write_text(f.read_text(encoding="utf-8").replace("refs/", "refs/my_"), encoding="utf-8")
+        self.p = Project.load(self.root)
+        self.pictures()
+        self.assertEqual([c["card"] for c in todo(load_cards(self.p)) if c["type"] == "image"], [])
 
     def test_a_cut_that_is_being_played_gives_a_plain_message(self):
         self.keep("P01")
@@ -513,6 +553,8 @@ class WorkflowTest(unittest.TestCase):
                  layout("紙張", "印刷", ["1. 不要回頭", "2. 不要應門", "3. 不要說話"]).rows if "\\fs" in r}
         self.assertEqual(len(sizes), 1)
         words("紙張", "印刷表格", ["，甲：乙"])
+        self.assertEqual(words("紙張", "印刷表格", ["班表", "22：00～06：00：阿哲", "初二：22：00"]),
+                         ["班表", "22：00～06：00", "阿哲", "初二", "22：00"])
         self.assertNotIn("第一條", words("紙張", "印刷", ["第一條 凌晨三點後不要開後門，也不要回應敲門聲"]))
         rules = ["一、凌晨三點後不要開後門，也不要回應敲門聲", "二、看到穿雨衣的客人請低頭"]
         self.assertEqual(words("紙張", "印刷", rules),
