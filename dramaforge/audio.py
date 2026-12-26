@@ -195,7 +195,7 @@ def fit_durations(project: Project, ep: Episode, *, tail: float = 0.35, step: fl
     changed = []
     for s in ep.shots:
         # a recorded voice needs its tail; a line the video model speaks itself is timed inside the shot
-        ends = [c.voice_end - offs[s.id] + (tail if c.wav else 0) for c in cues if c.shot == s.id]
+        ends = [c.voice_end - offs[s.id] + (tail if c.audio else 0) for c in cues if c.shot == s.id]
         if not ends:
             continue
         need = max(ends)

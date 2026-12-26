@@ -103,6 +103,15 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual(changed[0][0], s.id)
         self.assertGreater(s.duration, old)
 
+    def test_fit_leaves_lines_the_video_model_speaks(self):
+        from dramaforge.audio import READ_RATE, fit_durations
+        ep = self.p.load_episode(1)
+        for s in ep.shots:  # as much as `import` allows in every shot
+            s.lines = s.lines[:1]
+            for ln in s.lines:
+                ln.mode, ln.start, ln.text = "native", 0.0, "字" * int(s.duration * READ_RATE)
+        self.assertEqual(fit_durations(self.p, ep), [])
+
     def test_banned_term_is_reported(self):
         ep = self.p.load_episode(1)
         ep.shots[0].action += " with a 7-Eleven sign"
