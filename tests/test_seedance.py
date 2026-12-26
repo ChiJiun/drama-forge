@@ -7,6 +7,7 @@ import io
 import json
 import os
 import shutil
+import socket
 import tempfile
 import unittest
 import urllib.error
@@ -15,7 +16,7 @@ from unittest import mock
 
 from dramaforge.cli import main
 from dramaforge.generate import BudgetExceeded, _only_one_gen, generate_episode
-from dramaforge.flow_batch import ingest, load_cards, todo
+from dramaforge.flow_batch import flow_status, ingest, load_cards, todo
 from dramaforge.ledger import Ledger
 from dramaforge.media import MediaError
 from dramaforge.next_step import next_steps
@@ -247,7 +248,11 @@ class SeedanceTest(unittest.TestCase):
         fal = FakeFal(b"not a video")
         with fal.patch():
             self.gen("P01")
-        self.assertEqual(len(fal.submits), 1 + self.p.config.auto_retry)
+            self.assertEqual(len(fal.submits), 1)  # damaged file: download again, don't buy again
+            self.assertIn("no new charge", next_steps(self.p)[0].what)
+            for _ in range(2):
+                self.gen("P01")
+        self.assertEqual(len(fal.submits), 1)
         self.ep.shots = self.ep.shots[:1]
         self.p.save_episode(self.ep)
         with mock.patch("dramaforge.next_step.validate_episode", return_value=[]):
@@ -316,6 +321,68 @@ class SeedanceTest(unittest.TestCase):
             self.gen("P01")
         self.assertEqual((shot.selected_take, shot.trim_start), ("takes/ep01/P01/t09.mp4", 0.4))
         self.assertEqual(len(fal.submits), 2)
+
+    def test_edits_made_while_generating_win(self):
+        fal = FakeFal(self.clip())
+        root = str(self.p.root)
+        with fal.patch():
+            self.gen("P01")
+            shutil.copy(self.p.root / "takes/ep01/P01/t01.mp4", self.p.root / "takes/ep01/P01/t07.mp4")
+            real = fal.download
+
+            def download(url):  # someone else works on the project while P02 is being made
+                if len(fal.submits) == 2:
+                    main(["select", root, "-e", "1", "P01", "t07", "--trim", "0.3"])
+                    main(["select", root, "-e", "1", "P02", "t07"])
+                    other = self.p.load_episode(1)
+                    other.shots[2].action = "NEW ACTION"
+                    self.p.save_episode(other)
+                return real(url)
+            fal.download = download
+            shutil.copy(self.p.root / "takes/ep01/P01/t01.mp4", self.p.takes_dir(1, "P02") / "t07.mp4")
+            self.gen("P02", "P03")
+        shots = self.p.load_episode(1).shots
+        self.assertEqual((shots[0].selected_take, shots[0].trim_start), ("takes/ep01/P01/t07.mp4", 0.3))
+        self.assertEqual(shots[1].selected_take, "takes/ep01/P02/t07.mp4")
+        self.assertEqual(shots[2].action, "NEW ACTION")
+        self.assertIn("NEW ACTION", fal.submits[2][1]["prompt"])
+        self.assertIsNotNone(shots[2].selected_take)
+
+    def test_shot_edited_while_it_is_generated_is_not_selected(self):
+        fal = FakeFal(self.clip())
+
+        def download(url):
+            other = self.p.load_episode(1)
+            other.shots[0].action = "NEW ACTION"
+            self.p.save_episode(other)
+            return fal.clip
+        fal.download = download
+        with fal.patch():
+            self.gen("P01")
+        self.assertIsNone(self.p.load_episode(1).shots[0].selected_take)
+        self.assertEqual(self.p.load_episode(1).shots[0].action, "NEW ACTION")
+        self.assertEqual(len(fal.submits), 1)
+
+    def test_switching_workflow_stops_a_running_gen(self):
+        fal = FakeFal(self.clip())
+
+        def download(url):
+            main(["workflow", str(self.p.root), "flow"])
+            main(["workflow", str(self.p.root), "seedance"])
+            return fal.clip
+        fal.download = download
+        with fal.patch():
+            self.gen()
+        self.assertEqual(len(fal.submits), 1)
+        self.assertIsNotNone(self.ep.shots[0].selected_take)
+
+    def test_offline_stops_everything_once(self):
+        fal = FakeFal()
+        fal.submit_error = urllib.error.URLError(socket.gaierror("no dns"))
+        with fal.patch(), self.assertRaises(AccountError):
+            self.gen()
+        self.assertEqual(len(fal.submits), 1)
+        self.assertIn("nothing was sent", next_steps(self.p)[0].what)
 
     # ---- the two workflows alternate
     def test_switching_back_and_forth_loses_nothing(self):
@@ -405,6 +472,9 @@ class SeedanceTest(unittest.TestCase):
         r = ingest(self.p, dl)
         self.assertEqual(r.matched, [])
         self.assertIn("ep01_P01_t01", r.stopped)
+        self.p.config.video_providers = ["flow"]
+        self.assertIn("rename it", next_steps(self.p)[0].what)
+        self.assertIn("檔名都要改成卡片名稱", flow_status(self.p)["batch"].read_text(encoding="utf-8"))
         (dl / "video.mp4").rename(dl / "ep01_P02_t01.mp4")
         self.assertEqual(len(ingest(self.p, dl).matched), 1)
 

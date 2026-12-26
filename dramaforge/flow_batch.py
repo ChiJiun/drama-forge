@@ -110,16 +110,23 @@ def flow_status(project: Project) -> dict:
     pending = [c for c in cards if not c["_done"]]
     work = todo(cards)
     credits = sum((c["settings"].get("credits") or 0) for c in work)
-    write_batch(project, work, credits)
+    write_batch(project, work, credits, names=needs_names(cards))
     write_agent_prompt(project)
     return {"cards": cards, "pending": pending, "todo": work, "stray": stray,
             "credits": credits, "batch": h / "BATCH.md", "agent": h / "AGENT_PROMPT.md"}
 
 
-def write_batch(project: Project, work: list[dict], credits: float) -> Path:
+def needs_names(cards: list[dict]) -> bool:
+    """Download order can't be trusted while a card that is no longer needed is open."""
+    return any(not c["_needed"] for c in open_cards(cards))
+
+
+def write_batch(project: Project, work: list[dict], credits: float, names: bool = False) -> Path:
     lines = ["# Google Flow 批次工作表", "",
              f"待做 {len(work)} 張，約 {credits:.0f} 點 Flow 額度。照順序做，下載完執行 "
-             "`dramaforge flow PROJECT ingest --from <下載資料夾>`，不用改檔名。", ""]
+             "`dramaforge flow PROJECT ingest --from <下載資料夾>`"
+             + ("。**這批每個檔名都要改成卡片名稱（例如 `ep01_S03_t01.mp4`）**，"
+                "因為有不再需要的舊卡，無法照下載順序判斷。" if names else "，不用改檔名。"), ""]
     section = None
     for i, c in enumerate(work, 1):
         if c["type"] != section:
@@ -164,7 +171,7 @@ AGENT_PROMPT = """# 給瀏覽器 agent 的 Flow 操作說明
 2. 比例 9:16、長度照卡上秒數、畫質照卡上（預設 360p，省額度）。
 3. 加入卡上列的附檔（參考圖、首影格）。
 4. 原文貼上 prompt，不要改字，生成。
-5. 一次只生成一支；生成完直接下載，不用改檔名，接著做下一張。
+5. 一次只生成一支；生成完直接下載，接著做下一張。要不要改檔名，看 BATCH.md 最上面的說明。
 6. 畫面明顯壞掉（多手指、臉跑掉、有字或浮水印）也照樣下載，審片由 drama-forge 和使用者決定。
 
 每張升級卡（C 段）：在專案裡找到 prompt 開頭相符的鏡頭 → Upscale → 1080p → 下載。10 秒內的鏡頭升級不扣點。

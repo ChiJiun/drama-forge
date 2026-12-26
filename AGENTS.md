@@ -73,7 +73,7 @@ dramaforge workflow PROJECT flow       # 換回 Flow
 - 每個付費鏡頭 `next` 只會自動跑一次（含 `auto_retry` 重試）；沒有可用版本就交給使用者看。
 - 切換後會先收已經做好的東西：付過錢的 Seedance 工作、已下載的 Flow 影片，都不會重做。
 - 切換後 Flow 收件若說無法依下載順序判斷，就把卡片名稱（如 `ep01_S03_t01`）放進檔名再 `ingest`。
-- 同一專案一次只能跑一個 `gen`。
+- 同一專案一次只能跑一個 `gen`。執行中可以 `select` 或改分鏡，以檔案裡最新的為準；改了 `project.json`（含切換流程）會在這一鏡做完後停下。
 - `.fal-job` 是已付費的工作紀錄，不要自己刪。只換某一鏡就在分鏡填 `provider`。
 - 同一集盡量不混用，臉和色調會跑掉。版本與價格見 `docs/07-seedance.md`。
 - 這裡只管影片。`image_providers`、`tts_providers` 若設成付費服務（gemini、elevenlabs），`refs`、`fit`、`build`

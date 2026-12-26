@@ -16,7 +16,7 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
-from .flow_batch import _parse_video_card, load_cards, todo
+from .flow_batch import _parse_video_card, load_cards, needs_names, todo
 from .generate import committed_cost, open_job
 from .ledger import Ledger
 from .lint import lint_episode
@@ -113,7 +113,7 @@ def _gen_step(project: Project, n: int, shots: list) -> Step:
         if c.provider is None:
             held[s.id] = f"the workflow in use can't do {s.id} -> {'; '.join(c.reasons)}"
         elif c.paid and account and rows[-1]["tool"] == c.provider:
-            held[s.id] = f"{c.provider} stopped: {rows[-1]['extra']['error'][:200]}. Top up or fix the key, then run"
+            held[s.id] = f"{c.provider} stopped: {rows[-1]['extra']['error'][:200]}. Fix that, then run"
         elif c.paid and any(r["episode"] == n and r["shot"] == s.id and r["tool"] == c.provider
                             and not (r.get("extra") or {}).get("account") for r in rows):
             held[s.id] = (f"{s.id} already had a paid try with {c.provider} and has no selected take; look at "
@@ -169,7 +169,8 @@ def next_steps(project: Project, episode: int | None = None) -> list[Step]:
     if work:
         credits = sum((c["settings"].get("credits") or 0) for c in work)
         steps.append(Step("browser", f"generate {len(work)} Flow cards (~{credits:.0f} credits) from "
-                          "handoff/BATCH.md following handoff/AGENT_PROMPT.md, download each result",
+                          "handoff/BATCH.md following handoff/AGENT_PROMPT.md, download each result"
+                          + (" and rename it to its card name" if needs_names(cards) else ""),
                           f"dramaforge flow {P}"))
         steps.append(Step("run", "match the downloads to the cards",
                           f"dramaforge flow {P} ingest --from <download folder>"))

@@ -16,7 +16,7 @@
 3. 在 `project.json` 設定解析度和預算：
 
 ```jsonc
-"draft_resolution": "480p",   // 維持 360p 也可以，會自動往上取該模型有的最低解析度
+"draft_resolution": "360p",   // 不用改：會自動往上取該模型有的最低解析度；改成 480p 的話，換回 Flow 會變 720p（三倍點數）
 "final_resolution": "720p",
 "budget_usd": 10              // 建議一定要設；已花費加已送出的工作會超過時就停，不會再送出
 ```

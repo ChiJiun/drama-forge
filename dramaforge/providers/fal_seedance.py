@@ -83,7 +83,7 @@ def read_job(path: Path) -> dict:
         return {}
 
 
-def _write_job(path: Path, job: dict) -> None:
+def write_job(path: Path, job: dict) -> None:
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(json.dumps(job, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     os.replace(tmp, path)
@@ -172,17 +172,19 @@ class FalSeedanceVideo:
                "cost_usd": self.caps.cost(req.seconds, req.resolution),
                "sent_prompt": body["prompt"],
                "sent_refs": frames if req.first_frame else req.ref_images[: len(body.get("image_urls", []))]}
-        _write_job(job_file, job)
+        write_job(job_file, job)
         try:
             sub = self._req(f"{QUEUE}/{model}", body)
             job.update({k: sub[k] for k in ("request_id", "status_url", "response_url")})
-            _write_job(job_file, job)
+            write_job(job_file, job)
         except Exception as e:
             if _surely_not_accepted(e):
                 job_file.unlink()
                 detail = e.read().decode("utf-8", "replace")[:300] if isinstance(e, urllib.error.HTTPError) else ""
                 if isinstance(e, urllib.error.HTTPError) and e.code in {401, 402, 403}:
                     raise AccountError(f"fal refused the key or the balance is used up: {e} {detail}") from e
+                if not isinstance(e, urllib.error.HTTPError) or e.code == 429:
+                    raise AccountError(f"can't reach fal or it is refusing requests for now, nothing was sent: {e}") from e
                 raise ProviderError(f"fal did not take the request: {e} {detail}") from e
             raise NotReady(self._stuck_message(job_file, f"no clear answer from fal ({e!r})")) from e
         return self.collect(out)
@@ -211,7 +213,7 @@ class FalSeedanceVideo:
             tmp.write_bytes(data)
             os.replace(tmp, out)
             job.update(saved=True, seed=res.get("seed"))
-            _write_job(job_file, job)
+            write_job(job_file, job)
         except NotReady:
             self._count_collect(job_file, job)
             raise
@@ -220,7 +222,7 @@ class FalSeedanceVideo:
             raise
         except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError) as e:
             if isinstance(e, urllib.error.HTTPError) and e.code in {404, 410}:
-                _write_job(job_file, {**job, "lost": True})
+                write_job(job_file, {**job, "lost": True})
                 raise NotReady(self._stuck_message(job_file, f"fal no longer has this job (HTTP {e.code})")) from e
             self._count_collect(job_file, job)
             raise NotReady(f"fal job {job['request_id']} not collected yet ({e!r}); run `gen` again, it won't be "
@@ -236,7 +238,7 @@ class FalSeedanceVideo:
     @staticmethod
     def _count_collect(job_file: Path, job: dict) -> None:
         try:
-            _write_job(job_file, {**job, "collects": job.get("collects", 0) + 1})
+            write_job(job_file, {**job, "collects": job.get("collects", 0) + 1})
         except OSError:
             pass  # only a counter; the job file itself is still there
 

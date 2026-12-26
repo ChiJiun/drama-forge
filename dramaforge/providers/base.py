@@ -20,7 +20,7 @@ class ProviderError(RuntimeError):
 
 
 class AccountError(ProviderError):
-    """The key was refused or the balance is used up: every other shot would fail too."""
+    """Key refused, balance used up or service out of reach: every other shot would fail too."""
 
 
 class NotReady(ProviderError):
