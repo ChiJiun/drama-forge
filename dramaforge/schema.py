@@ -48,8 +48,8 @@ class ProjectConfig:
     title: str
     language: str = "zh-Hant"
     spec: OutputSpec = field(default_factory=OutputSpec)
-    # Provider policy: router tries these in order and picks the first that can
-    # satisfy a shot, unless a shot pins `provider`.
+    # The first entry is the workflow in use, the rest are on standby (`dramaforge workflow`
+    # switches); there is no automatic fallback. A shot can pin its own `provider`.
     # Default: Google Flow web app on the user's subscription credits (hand-off cards).
     video_providers: list[str] = field(default_factory=lambda: ["flow"])
     image_providers: list[str] = field(default_factory=lambda: ["flow"])

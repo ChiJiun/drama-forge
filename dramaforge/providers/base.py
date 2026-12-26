@@ -5,8 +5,7 @@ A provider is anything that turns a request into a file on disk: a cloud API
 or the offline mock used for tests and dry runs.
 
 Each provider declares `Capabilities`; the router uses them to pick the cheapest
-provider that can do a shot (duration, refs, first/last frame, 9:16) and to fall
-back to the next one when a call fails.
+provider that can do a shot (duration, refs, first/last frame, 9:16).
 """
 from __future__ import annotations
 
@@ -20,8 +19,20 @@ class ProviderError(RuntimeError):
     pass
 
 
+class AccountError(ProviderError):
+    """Key refused, balance used up or service out of reach: every other shot would fail too."""
+
+
 class NotReady(ProviderError):
     """Raised by hand-off providers when the job was queued but no file exists yet."""
+
+
+class SubmitUnclear(NotReady):
+    """No clear answer to a paid submit: the next shot would most likely end the same way."""
+
+
+def resolution_lines(resolution: str) -> int:
+    return 2160 if resolution.lower() == "4k" else int(resolution.rstrip("p"))
 
 
 @dataclass
@@ -43,6 +54,11 @@ class Capabilities:
             if d + 1e-6 >= seconds:
                 return d
         return None
+
+    def fit_resolution(self, resolution: str) -> str | None:
+        """The requested resolution, or the next one up this provider has (never lower)."""
+        want = resolution_lines(resolution)
+        return min((r for r in self.resolutions if resolution_lines(r) >= want), key=resolution_lines, default=None)
 
     def credits(self, seconds: float, resolution: str) -> float | None:
         rate = self.credits_per_second.get(resolution)
@@ -68,11 +84,14 @@ class VideoRequest:
     resolution: str = "720p"
     kind: str = "t2v"
     ref_images: list[str] = field(default_factory=list)
+    ref_labels: list[str] = field(default_factory=list)  # who/what each ref image shows, same order
     first_frame: str | None = None
     last_frame: str | None = None
     want_audio: bool = True
     seed: int | None = None
     label: str = ""
+    replaces: str | None = None  # selected take this one is meant to replace (`gen --force`)
+    takes: int = 1  # good takes the shot should end up with (Flow cards keep it)
 
 
 @dataclass
@@ -82,6 +101,9 @@ class VideoResult:
     seconds: float
     cost_usd: float | None = None
     raw: dict = field(default_factory=dict)
+    # what really went out, when the adapter changed or left out part of the request (for the ledger)
+    sent_prompt: str | None = None
+    sent_refs: list[str] | None = None
 
 
 @dataclass

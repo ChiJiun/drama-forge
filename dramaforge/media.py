@@ -18,7 +18,7 @@ def require_ffmpeg() -> None:
 
 
 def run(cmd: list[str]) -> None:
-    proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
     if proc.returncode != 0:
         tail = "\n".join(proc.stderr.strip().splitlines()[-15:])
         raise MediaError(f"command failed: {' '.join(cmd[:6])} ...\n{tail}")
@@ -27,7 +27,7 @@ def run(cmd: list[str]) -> None:
 def probe(path: Path) -> dict:
     proc = subprocess.run(
         ["ffprobe", "-v", "error", "-print_format", "json", "-show_format", "-show_streams", str(path)],
-        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
     )
     if proc.returncode != 0:
         raise MediaError(f"ffprobe failed on {path}: {proc.stderr.strip()}")
@@ -79,7 +79,7 @@ def analyze(src: Path, start: float = 0.0, duration: float | None = None) -> dic
     cmd += ["-an", "-vf", "scale=320:-2,blackdetect=d=0.3:pix_th=0.08,"
             "freezedetect=n=-60dB:d=1.2,scdet=threshold=14,metadata=print",
             "-f", "null", "-"]
-    proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
     log = proc.stderr
     black = [(float(a), float(b)) for a, b in
              re.findall(r"black_start:([\d.]+) black_end:([\d.]+)", log)]
@@ -106,7 +106,7 @@ def letterbox(src: Path, start: float = 0.0, duration: float | None = None,
     if duration:
         cmd += ["-t", f"{duration:.3f}"]
     cmd += ["-an", "-vf", "cropdetect=limit=24:round=2:reset=0", "-f", "null", "-"]
-    proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
     found = re.findall(r"crop=(\d+):(\d+):(\d+):(\d+)", proc.stderr)
     if not found:
         return None

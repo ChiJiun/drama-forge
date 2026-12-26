@@ -28,6 +28,7 @@ class Project:
     root: Path
     config: ProjectConfig
     bible: Bible
+    settings: bytes = b""  # project.json and bible.json as they were read, to notice later changes
 
     # ---- paths
     def p(self, *parts: str) -> Path:
@@ -57,6 +58,18 @@ class Project:
         path = Path(rel)
         return path if path.is_absolute() else self.root / path
 
+    def use_workflow(self, family: list[str]) -> str:
+        """Put a provider of `family` first in video_providers, preferring the version already
+        listed. Only that key of project.json changes."""
+        names = self.config.video_providers
+        pick = next((n for n in names if n in family), family[0])
+        self.config.video_providers = [pick] + [n for n in names if n != pick]
+        path = self.p("project.json")
+        data = load_json(path)
+        data["video_providers"] = self.config.video_providers
+        path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        return pick
+
     # ---- episodes
     def episodes(self) -> list[int]:
         out = []
@@ -72,13 +85,18 @@ class Project:
 
     # ---- io
     @staticmethod
+    def read_settings(root: Path) -> bytes:
+        return b"\0".join((root / f).read_bytes() for f in ("project.json", "bible.json"))
+
+    @staticmethod
     def load(root: str | Path) -> "Project":
         root = Path(root).resolve()
+        settings = Project.read_settings(root)  # first: a change in between must show up later
         cfg = ProjectConfig.from_dict(load_json(root / "project.json"))
         bible = Bible.from_dict(load_json(root / "bible.json"))
         for d in SUBDIRS:
             (root / d).mkdir(parents=True, exist_ok=True)
-        return Project(root=root, config=cfg, bible=bible)
+        return Project(root=root, config=cfg, bible=bible, settings=settings)
 
     @staticmethod
     def init(root: str | Path, title: str) -> "Project":

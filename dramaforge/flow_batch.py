@@ -17,9 +17,12 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .generate import good_takes, open_job
 from .ledger import Ledger
 from .media import MediaError, summary
 from .project import Project
+from .providers.fal_seedance import job_blocked
+from .schema import SchemaError
 
 VIDEO_EXT = {".mp4", ".mov", ".webm"}
 IMAGE_EXT = {".png", ".jpg", ".jpeg", ".webp"}
@@ -50,8 +53,32 @@ def _in_inbox(project: Project, c: dict) -> bool:
     return any((project.p("handoff", "inbox", f"{c['card']}{e}")).exists() for e in exts)
 
 
+def _needed(project: Project, c: dict, episodes: dict) -> bool:
+    """False when the shot got its take some other way (Seedance, a manual pick) after the
+    card was written: making it would waste credits."""
+    if c["type"] != "video":
+        return True
+    ep, shot_id, _ = _parse_video_card(c["card"])
+    n = int(ep[2:])
+    if n not in episodes:
+        try:
+            episodes[n] = project.load_episode(n) if project.episode_path(n).exists() else None
+        except SchemaError:  # `validate` reports it; don't hide the card
+            return True
+    shot = next((s for s in episodes[n].shots if s.id == shot_id), None) if episodes[n] else None
+    if shot is None:
+        return False
+    job = open_job(project, n, shot)
+    if job is not None and not job_blocked(*job):  # paid for elsewhere already: collect that one first
+        return False
+    if "takes" not in c:
+        return True
+    return not shot.selected_take or shot.selected_take == c.get("replaces") \
+        or good_takes(project, n, shot) < c["takes"]
+
+
 def load_cards(project: Project) -> list[dict]:
-    cards = []
+    cards, episodes = [], {}
     for f in project.p("handoff").glob("*.json"):
         try:
             c = json.loads(f.read_text(encoding="utf-8"))
@@ -62,6 +89,7 @@ def load_cards(project: Project) -> list[dict]:
         c.setdefault("type", "video")
         c["_done"] = _done(project, c)
         c["_in_inbox"] = _in_inbox(project, c)
+        c["_needed"] = _needed(project, c, episodes)
         cards.append(c)
     order = {"image": 0, "video": 1, "upscale": 2}
     cards.sort(key=lambda c: (order.get(c["type"], 9), c["card"]))
@@ -69,6 +97,12 @@ def load_cards(project: Project) -> list[dict]:
 
 
 def todo(cards: list[dict]) -> list[dict]:
+    """Cards that still have to be made in Flow."""
+    return [c for c in open_cards(cards) if c["_needed"]]
+
+
+def open_cards(cards: list[dict]) -> list[dict]:
+    """Cards without a clip, also those no longer needed (their clip may still turn up)."""
     return [c for c in cards if not c["_done"] and not c["_in_inbox"]]
 
 
@@ -82,16 +116,23 @@ def flow_status(project: Project) -> dict:
     pending = [c for c in cards if not c["_done"]]
     work = todo(cards)
     credits = sum((c["settings"].get("credits") or 0) for c in work)
-    write_batch(project, work, credits)
+    write_batch(project, work, credits, names=needs_names(cards))
     write_agent_prompt(project)
     return {"cards": cards, "pending": pending, "todo": work, "stray": stray,
             "credits": credits, "batch": h / "BATCH.md", "agent": h / "AGENT_PROMPT.md"}
 
 
-def write_batch(project: Project, work: list[dict], credits: float) -> Path:
+def needs_names(cards: list[dict]) -> bool:
+    """Download order can't be trusted while a card that is no longer needed is open."""
+    return any(not c["_needed"] for c in open_cards(cards))
+
+
+def write_batch(project: Project, work: list[dict], credits: float, names: bool = False) -> Path:
     lines = ["# Google Flow 批次工作表", "",
              f"待做 {len(work)} 張，約 {credits:.0f} 點 Flow 額度。照順序做，下載完執行 "
-             "`dramaforge flow PROJECT ingest --from <下載資料夾>`，不用改檔名。", ""]
+             "`dramaforge flow PROJECT ingest --from <下載資料夾>`"
+             + ("。**這批每個檔名都要改成卡片名稱（例如 `ep01_S03_t01.mp4`）**，"
+                "因為有不再需要的舊卡，無法照下載順序判斷。" if names else "，不用改檔名。"), ""]
     section = None
     for i, c in enumerate(work, 1):
         if c["type"] != section:
@@ -136,7 +177,7 @@ AGENT_PROMPT = """# 給瀏覽器 agent 的 Flow 操作說明
 2. 比例 9:16、長度照卡上秒數、畫質照卡上（預設 360p，省額度）。
 3. 加入卡上列的附檔（參考圖、首影格）。
 4. 原文貼上 prompt，不要改字，生成。
-5. 一次只生成一支；生成完直接下載，不用改檔名，接著做下一張。
+5. 一次只生成一支；生成完直接下載，接著做下一張。要不要改檔名，看 BATCH.md 最上面的說明。
 6. 畫面明顯壞掉（多手指、臉跑掉、有字或浮水印）也照樣下載，審片由 drama-forge 和使用者決定。
 
 每張升級卡（C 段）：在專案裡找到 prompt 開頭相符的鏡頭 → Upscale → 1080p → 下載。10 秒內的鏡頭升級不扣點。
@@ -191,7 +232,7 @@ def _epoch(ts: str) -> float:
 def ingest(project: Project, src_dir: Path, *, dry_run: bool = False,
            tolerance: float = 1.6) -> IngestResult:
     res = IngestResult()
-    cards = todo(load_cards(project))
+    cards = open_cards(load_cards(project))
     if not cards:
         return res
     seen_file = project.p("handoff", "ingested.json")
@@ -221,8 +262,13 @@ def ingest(project: Project, src_dir: Path, *, dry_run: bool = False,
             place(f, c)
             files.remove(f)
     # 2) download order, type and length must agree
+    extra = [c["card"] for c in left if not c["_needed"]]
     for f in files:
         is_img = kinds[f][0] == "image"
+        if extra and not is_img:  # was it made before or after that shot got its take elsewhere?
+            res.stopped = (f"can't tell by download order which card {f.name} belongs to: {', '.join(extra[:4])} "
+                           "may or may not have been made. Put the card name in each file name, then ingest again.")
+            break
         want = "image" if is_img else ("video", "upscale")
         c = next((c for c in left if c["type"] in want), None)
         if c is None:
@@ -277,7 +323,7 @@ def make_upscale_cards(project: Project, episodes: list[int]) -> list[str]:
                 "settings": {"aspect_ratio": "9:16", "duration_seconds": int(round(secs)),
                              "resolution": target_res, "mode": "upscale", "credits": 0},
                 "prompt": meta.get("request", {}).get("prompt", ""), "files": [],
-                "source": s.selected_take, "target": str(target.relative_to(project.root)),
+                "source": s.selected_take, "target": target.relative_to(project.root).as_posix(),
                 "episode": n, "shot": s.id,
             }, [f"# Flow upscale {name}", "", f"Upscale the clip made from card ep{n:02d}_{s.id}_{take.stem} "
                 f"to {target_res} (0 credits up to 10 s) and download it."])

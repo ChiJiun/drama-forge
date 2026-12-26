@@ -58,7 +58,7 @@ def ssim(a: Path, b: Path) -> float | None:
     proc = subprocess.run(
         ["ffmpeg", "-hide_banner", "-i", str(a), "-i", str(b), "-filter_complex",
          "[0:v]scale=360:640,format=gray[x];[1:v]scale=360:640,format=gray[y];[x][y]ssim",
-         "-f", "null", "-"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+         "-f", "null", "-"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
     m = re.search(r"All:([\d.]+)", proc.stderr)
     return round(float(m.group(1)), 3) if m else None
 
@@ -67,7 +67,7 @@ def mean_volume(video: Path, start: float, dur: float) -> float | None:
     proc = subprocess.run(
         ["ffmpeg", "-hide_banner", "-ss", f"{start:.2f}", "-t", f"{dur:.2f}", "-i", str(video),
          "-af", "volumedetect", "-vn", "-f", "null", "-"],
-        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
     m = re.search(r"mean_volume: (-?[\d.]+) dB", proc.stderr)
     return float(m.group(1)) if m else None
 

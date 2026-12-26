@@ -15,6 +15,7 @@ from __future__ import annotations
 import csv
 import hashlib
 import json
+import sys
 import time
 from pathlib import Path
 from typing import Any
@@ -52,7 +53,7 @@ class Ledger:
         rel_out = None
         digest = None
         if output is not None and output.exists():
-            rel_out = str(output.resolve().relative_to(self.root))
+            rel_out = output.resolve().relative_to(self.root).as_posix()
             digest = sha256_file(output)
         entry = {
             "ts": time.strftime("%Y-%m-%d %H:%M:%S"),
@@ -79,9 +80,10 @@ class Ledger:
     def mark_selected(self, selected_outputs: set[str]) -> None:
         """selected_outputs: project-relative output paths that are in the cut."""
         rows = self.entries()
+        used = {p.replace("\\", "/") for p in selected_outputs}  # older Windows projects stored backslashes
         for r in rows:
             if r.get("output"):
-                r["selected"] = r["output"] in selected_outputs
+                r["selected"] = r["output"].replace("\\", "/") in used
         with open(self.jsonl, "w", encoding="utf-8") as f:
             for r in rows:
                 f.write(json.dumps(r, ensure_ascii=False) + "\n")
@@ -92,6 +94,13 @@ class Ledger:
 
     def _write_csv(self, rows: list[dict[str, Any]] | None = None) -> None:
         rows = rows if rows is not None else self.entries()
+        try:
+            self._rewrite_csv(rows)
+        except PermissionError:  # open in Excel; the jsonl has everything and the next write catches up
+            print(f"  warn: {self.csv} is open in another program; close it, the next `gen` or `build` updates it",
+                  file=sys.stderr)
+
+    def _rewrite_csv(self, rows: list[dict[str, Any]]) -> None:
         # utf-8-sig so Excel opens the Chinese header correctly
         with open(self.csv, "w", encoding="utf-8-sig", newline="") as f:
             w = csv.writer(f)

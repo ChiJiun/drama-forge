@@ -4,6 +4,7 @@
   dramaforge init PROJECT --title 名稱
   dramaforge validate PROJECT [-e 1]
   dramaforge providers PROJECT                 which providers are usable right now
+  dramaforge workflow PROJECT [flow|seedance]  show or switch the video workflow (or a provider name)
   dramaforge fit PROJECT -e 1 [--apply]        lengthen shots so every voice line fits
   dramaforge plan PROJECT -e 1 [--final]       provider choice + cost estimate per shot
   dramaforge refs PROJECT                      character sheets / location plates (image provider)
@@ -33,14 +34,14 @@ from .audio import fit_durations
 from .board import build_board
 from .flow_batch import flow_status, ingest, make_upscale_cards
 from .lint import lint_episode
-from .generate import existing_takes, generate_episode
+from .generate import committed_cost, existing_takes, generate_episode
 from .ledger import Ledger
 from .poc import poc_report
 from .next_step import next_steps
 from .media import MediaError
 from .project import Project
 from .providers import (IMAGE_PROVIDERS, TTS_PROVIDERS, VIDEO_PROVIDERS, image_provider,
-                        tts_provider, video_provider)
+                        tts_provider, video_provider, workflow_family)
 from .providers.base import ImageRequest, NotReady, ProviderError
 from .router import plan
 from .schema import OutputSpec, SchemaError, validate_episode
@@ -78,7 +79,26 @@ def cmd_providers(a):
                               ("tts", TTS_PROVIDERS, tts_provider)):
         for n in names:
             prov = make(n)
-            print(f"{kind:5} {n:13} {'ready' if prov.available() else 'needs key/SDK':14} {prov.model}")
+            print(f"{kind:5} {n:18} {'ready' if prov.available() else 'needs key/SDK':14} {prov.model}")
+
+
+def cmd_workflow(a):
+    p = Project.load(a.project)
+    if a.name:
+        p.use_workflow(workflow_family(a.name))
+    names = p.config.video_providers
+    if p.config.route_strategy == "cheapest":
+        print(f"cheapest of: {', '.join(names)}  (route_strategy; set it to \"order\" to use one workflow)")
+    else:
+        prov = video_provider(names[0], p.root)
+        print(f"in use: {prov.name} ({'ready' if prov.available() else 'needs key/SDK, gen will stop'})"
+              + (f"; standby: {', '.join(names[1:])}" if names[1:] else ""))
+        if any(prov.caps.usd_per_second.values()) and p.config.budget_usd is None:
+            print("  paid per second and budget_usd is not set: only your account balance limits spending")
+    for n in p.episodes():
+        pins = [f"{s.id}={s.provider}" for s in p.load_episode(n).shots if s.provider]
+        if pins:
+            print(f"  ep{n:02d} shots with their own provider (not switched): {', '.join(pins)}")
 
 
 def cmd_fit(a):
@@ -126,7 +146,7 @@ def cmd_flow(a):
         print(f"{len(made)} upscale cards")
     st = flow_status(p)
     for c in st["cards"]:
-        state = "done" if c["_done"] else ("downloaded" if c["_in_inbox"] else "to do")
+        state = "done" if c["_done"] else ("downloaded" if c["_in_inbox"] else "to do" if c["_needed"] else "not needed")
         print(f"  {c['card']:24} {c['type']:7} {state}")
     for f in st["stray"]:
         print(f"  ! inbox file matches no card: {f}")
@@ -150,7 +170,7 @@ def cmd_plan(a):
             total += cost
             cr = (c.est_credits or 0.0) * tries
             credits += cr
-            print(f"  {c.shot:5} {c.provider or '—':13} {c.gen_seconds or 0:>4.0f}s "
+            print(f"  {c.shot:5} {c.provider or '—':18} {c.resolution or '':5} {c.gen_seconds or 0:>4.0f}s "
                   f"{'$%.2f' % cost if c.est_cost is not None else '  n/a':>7}"
                   + (f" {cr:5.0f} cr" if c.est_credits is not None else "")
                   + (f"   [{'; '.join(c.reasons)}]" if c.reasons and a.verbose else ""))
@@ -159,7 +179,8 @@ def cmd_plan(a):
         grand_credits += credits
     if p.config.budget_usd is not None:
         spent = Ledger(p.root).total_cost()
-        print(f"budget ${p.config.budget_usd:.2f}, logged so far ${spent:.2f}, this plan ${grand:.2f}")
+        print(f"budget ${p.config.budget_usd:.2f}, logged so far ${spent:.2f}, submitted but not collected "
+              f"${committed_cost(p):.2f}, this plan ${grand:.2f}")
     if grand_credits:
         have = p.config.flow_credits_available
         print(f"Flow credits for this plan: {grand_credits:.0f}"
@@ -214,11 +235,13 @@ def cmd_gen(a):
     for n in _eps(p, a.episode):
         ep = p.load_episode(n)
         print(f"ep{n:02d}: generating @ {res}")
-        generate_episode(p, ep, resolution=res, takes=a.takes or p.config.takes_per_shot,
-                         only=a.shots.split(",") if a.shots else None, force=a.force)
+        go_on = generate_episode(p, ep, resolution=res, takes=a.takes or p.config.takes_per_shot,
+                                 only=a.shots.split(",") if a.shots else None, force=a.force, reload=True)
         pending = [s.id for s in ep.shots if not s.selected_take]
         print(f"  selected {len(ep.shots) - len(pending)}/{len(ep.shots)}"
               + (f"; waiting: {', '.join(pending)}" if pending else ""))
+        if not go_on:  # `p` holds the old settings: never buy the next episode with them
+            break
 
 
 def cmd_takes(a):
@@ -240,7 +263,7 @@ def cmd_select(a):
     take = next((t for t in existing_takes(p, ep.number, shot) if t.stem == a.take), None)
     if take is None:
         raise SystemExit(f"no take {a.take} for {a.shot}")
-    shot.selected_take = str(take.relative_to(p.root))
+    shot.selected_take = take.relative_to(p.root).as_posix()
     if a.trim is not None:
         shot.trim_start = a.trim
     p.save_episode(ep)
@@ -330,6 +353,7 @@ def main(argv: list[str] | None = None) -> None:
 
     sp = add("init", cmd_init); sp.add_argument("--title", required=True)
     add("validate", cmd_validate, ep=True)
+    add("workflow", cmd_workflow).add_argument("name", nargs="?")
     add("providers", cmd_providers)
     sp = add("fit", cmd_fit, ep_required=True); sp.add_argument("--apply", action="store_true")
     add("board", cmd_board, ep=True)
