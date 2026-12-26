@@ -15,6 +15,7 @@ from __future__ import annotations
 import csv
 import hashlib
 import json
+import sys
 import time
 from pathlib import Path
 from typing import Any
@@ -92,6 +93,13 @@ class Ledger:
 
     def _write_csv(self, rows: list[dict[str, Any]] | None = None) -> None:
         rows = rows if rows is not None else self.entries()
+        try:
+            self._rewrite_csv(rows)
+        except PermissionError:  # open in Excel; the jsonl has everything and the next write catches up
+            print(f"  warn: {self.csv} is open in another program; close it, the next `gen` or `build` updates it",
+                  file=sys.stderr)
+
+    def _rewrite_csv(self, rows: list[dict[str, Any]]) -> None:
         # utf-8-sig so Excel opens the Chinese header correctly
         with open(self.csv, "w", encoding="utf-8-sig", newline="") as f:
             w = csv.writer(f)

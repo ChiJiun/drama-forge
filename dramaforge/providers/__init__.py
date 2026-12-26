@@ -43,6 +43,15 @@ def tts_provider(name: str):
     return table[name]()
 
 
+def workflow_family(name: str) -> list[str]:
+    """"seedance" means any Seedance version; every other workflow is one provider name."""
+    if name == "seedance":
+        return list(SEEDANCE_VERSIONS)
+    if name not in VIDEO_PROVIDERS:
+        raise ProviderError(f"unknown workflow {name!r}; use seedance or one of {VIDEO_PROVIDERS}")
+    return [name]
+
+
 VIDEO_PROVIDERS = ["mock", "gemini-omni", *SEEDANCE_VERSIONS, "flow"]
 IMAGE_PROVIDERS = ["mock", "gemini-image", "flow"]
 TTS_PROVIDERS = ["mock", "gemini-tts", "elevenlabs"]

@@ -1,14 +1,17 @@
-"""Pick a provider for each shot ("自主擇優").
+"""Pick a provider for each shot.
 
-For each shot the router walks the project's `video_providers` list (or the
-shot's pinned `provider`) and keeps the ones that:
+The first entry of the project's `video_providers` is the workflow in use (Flow,
+Seedance, ...); the others are on standby until `dramaforge workflow` moves them to the
+front. A shot can pin its own `provider`. Nothing switches by itself: if the workflow in
+use has no key or can't do the shot, the shot waits.
+
+With `route_strategy: "cheapest"` every listed provider is a candidate and the lowest
+estimate wins. A candidate has to:
   * are available (key/SDK present),
   * support the shot kind (t2v / i2v / ref2v / frames2v / extend),
   * can generate at least the shot's length,
   * accept 9:16 and the requested resolution (or the next one up they have),
   * can take the shot's number of reference images (or we truncate with a warning).
-Among those it takes the first in the configured order (`route_strategy: "order"`)
-or the cheapest estimate (`route_strategy: "cheapest"`).
 `plan` returns the whole decision table so an agent or a human can review it
 (and the budget) before any money is spent.
 """
@@ -33,6 +36,11 @@ class Choice:
     est_credits: float | None = None
     resolution: str | None = None  # what will actually be requested from the provider
 
+    @property
+    def paid(self) -> bool:
+        """Costs money per call (an unknown price counts as paid)."""
+        return self.provider is not None and self.est_cost != 0
+
 
 def _price(project: Project, prov, resolution: str, seconds: float) -> float | None:
     override = project.config.prices.get(f"{prov.name}:{resolution}")
@@ -44,18 +52,15 @@ def _price(project: Project, prov, resolution: str, seconds: float) -> float | N
 def candidates(project: Project, shot: Shot) -> list[str]:
     if shot.provider:
         return [shot.provider]
-    return list(project.config.video_providers)
+    names = list(project.config.video_providers)
+    return names if project.config.route_strategy == "cheapest" else names[:1]
 
 
-def choose(project: Project, episode: int, shot: Shot, resolution: str,
-           exclude: set[str] | None = None) -> Choice:
-    exclude = exclude or set()
+def choose(project: Project, episode: int, shot: Shot, resolution: str) -> Choice:
     req = build_request(project, episode, shot, resolution)
     reasons: list[str] = []
     ranked: list[tuple[int, float, str, float, float | None, str]] = []
     for order, name in enumerate(candidates(project, shot)):
-        if name in exclude:
-            continue
         try:
             prov = video_provider(name, project.root)
         except ProviderError as e:
@@ -89,8 +94,6 @@ def choose(project: Project, episode: int, shot: Shot, resolution: str,
         return Choice(shot.id, None, None, None, reasons)
     if project.config.route_strategy == "cheapest":
         ranked.sort(key=lambda r: (r[1], r[0]))
-    else:  # "order": first provider in the list that can do the shot
-        ranked.sort()
     _, _, name, fit, cost, res = ranked[0]
     credits = video_provider(name, project.root).caps.credits(fit, res)
     return Choice(shot.id, name, fit, cost, reasons, credits, res)

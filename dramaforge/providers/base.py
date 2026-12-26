@@ -5,8 +5,7 @@ A provider is anything that turns a request into a file on disk: a cloud API
 or the offline mock used for tests and dry runs.
 
 Each provider declares `Capabilities`; the router uses them to pick the cheapest
-provider that can do a shot (duration, refs, first/last frame, 9:16) and to fall
-back to the next one when a call fails.
+provider that can do a shot (duration, refs, first/last frame, 9:16).
 """
 from __future__ import annotations
 
@@ -18,6 +17,10 @@ from typing import Protocol
 
 class ProviderError(RuntimeError):
     pass
+
+
+class AccountError(ProviderError):
+    """The key was refused or the balance is used up: every other shot would fail too."""
 
 
 class NotReady(ProviderError):
@@ -83,6 +86,7 @@ class VideoRequest:
     want_audio: bool = True
     seed: int | None = None
     label: str = ""
+    replaces: str | None = None  # selected take this one is meant to replace (`gen --force`)
 
 
 @dataclass

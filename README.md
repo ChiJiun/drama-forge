@@ -61,10 +61,10 @@ Omni Flash 1.2：360p 每秒 1 點、720p 每秒 3 點，超過 10 秒的部分�
 3. 改 `project.json`：
 
 ```jsonc
-"video_providers": ["gemini-omni", "seedance-fal"],  // 依序嘗試；或加入 "flow" 用訂閱額度
+"video_providers": ["gemini-omni", "flow"],  // 第一個是使用中的流程，其餘備用；用 `workflow` 指令切換，不會自動換
 "image_providers": ["gemini-image"],
 "tts_providers": ["gemini-tts"],
-"route_strategy": "order",          // 或 "cheapest"
+"route_strategy": "order",          // "cheapest" = 每鏡從清單裡挑估價最低的
 "draft_resolution": "360p", "final_resolution": "720p",
 "prices": {"gemini-omni:360p": 0.05}  // 沒有內建單價的服務，自己填每秒美元（數字只是示範）；設了 budget_usd 就一定要有單價
 ```
@@ -82,7 +82,7 @@ Gemini 與 fal 的 adapter 依官方文件寫成，**還沒用真金鑰驗證**�
 - [docs/04-poc.md](docs/04-poc.md)：技術 PoC，6 鏡試拍逐項量測能不能做到 Flova 這類平台的水準
 - [docs/05-development.md](docs/05-development.md)：repo 現況、本機環境準備、接下來的開發順序
 - [docs/06-contest-rules.md](docs/06-contest-rules.md)：金魚AI短劇大獎賽官網規則整理
-- [docs/07-seedance.md](docs/07-seedance.md)：把影片模型換成 Seedance 的步驟、版本與價格
+- [docs/07-seedance.md](docs/07-seedance.md)：Seedance 流程：和 Flow 交替、版本與價格
 - [AGENTS.md](AGENTS.md)：給 Claude Code、Antigravity 等 agent 的工作守則與開發說明
 - [skills/](skills/)：可重用的 prompt 寫法、定裝圖、審片清單
 

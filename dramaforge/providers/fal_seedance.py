@@ -14,9 +14,10 @@ published US$/s where it gives one, otherwise worked out from the token rate; ov
 them with project.json `prices`.
 
 A submitted job is paid for even if we stop waiting. So a job file (`.t01.fal-job`) is
-written next to the take *before* submitting and removed only when the clip is on disk or
-fal says the job failed. While it exists the money counts against the budget and `gen`
-only collects that job (`collect`), it never submits another one for the shot.
+written next to the take *before* submitting. generate.py removes it once the clip is
+reviewed, logged and selected; only a job fal reports as failed is dropped here. While it
+exists the money counts against the budget and `gen` collects that job (`collect`)
+instead of buying another one for the shot.
 
 Not exercised against the live API yet: try one shot before a whole episode.
 Pure stdlib (urllib); images are sent as data URIs.
@@ -35,11 +36,12 @@ import urllib.request
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from .base import Capabilities, NotReady, ProviderError, VideoRequest, VideoResult, env
+from .base import AccountError, Capabilities, NotReady, ProviderError, VideoRequest, VideoResult, env
 
 QUEUE = "https://queue.fal.run"
 POLL_SECONDS = 5
 WAIT_SECONDS = 15 * 60
+MAX_COLLECTS = 3  # failed collections before `next` hands the job to a person
 
 
 @dataclass(frozen=True)
@@ -89,7 +91,14 @@ def _write_job(path: Path, job: dict) -> None:
 
 def job_stuck(job: dict) -> bool:
     """Only a person can settle it: we don't know if fal took it, or fal no longer has it."""
-    return not job.get("status_url") or bool(job.get("lost"))
+    return not job.get("saved") and (not job.get("status_url") or bool(job.get("lost")))
+
+
+def job_blocked(job: dict) -> bool:
+    """Collecting it again right now would not help (`gen` still tries when asked to)."""
+    if job.get("saved"):
+        return False
+    return job_stuck(job) or not env("FAL_KEY") or job.get("collects", 0) >= MAX_COLLECTS
 
 
 def build_call(version: Version, req: VideoRequest) -> tuple[str, dict]:
@@ -139,7 +148,7 @@ class FalSeedanceVideo:
 
     def _req(self, url: str, body: dict | None = None) -> dict:
         if not url.startswith(QUEUE + "/"):  # the key goes to fal's queue and nowhere else
-            raise ProviderError(f"unexpected fal URL: {url[:100]}")
+            raise NotReady(f"unexpected fal URL: {url[:100]}")
         data = json.dumps(body).encode() if body is not None else None
         r = urllib.request.Request(url, data=data, method="POST" if body is not None else "GET")
         r.add_header("Authorization", f"Key {env('FAL_KEY')}")
@@ -153,7 +162,7 @@ class FalSeedanceVideo:
 
     def generate(self, req: VideoRequest, out: Path) -> VideoResult:
         if not self.available():
-            raise ProviderError("set FAL_KEY")
+            raise AccountError("set FAL_KEY")
         job_file = job_path(out)
         if job_file.exists():  # never pay for a second job while one is open
             return self.collect(out)
@@ -172,6 +181,8 @@ class FalSeedanceVideo:
             if _surely_not_accepted(e):
                 job_file.unlink()
                 detail = e.read().decode("utf-8", "replace")[:300] if isinstance(e, urllib.error.HTTPError) else ""
+                if isinstance(e, urllib.error.HTTPError) and e.code in {401, 402, 403}:
+                    raise AccountError(f"fal refused the key or the balance is used up: {e} {detail}") from e
                 raise ProviderError(f"fal did not take the request: {e} {detail}") from e
             raise NotReady(self._stuck_message(job_file, f"no clear answer from fal ({e!r})")) from e
         return self.collect(out)
@@ -182,9 +193,12 @@ class FalSeedanceVideo:
                 f"then delete {job_file} to generate the shot again")
 
     def collect(self, out: Path) -> VideoResult:
-        """Wait for the open job of this take and save its clip. Never submits anything."""
+        """Wait for the open job of this take and save its clip. Never submits anything.
+        The job file stays: the caller removes it when the take is fully recorded."""
         job_file = job_path(out)
         job = read_job(job_file)
+        if job.get("saved") and out.exists():
+            return self._result(job, out)
         if job_stuck(job):
             raise NotReady(self._stuck_message(job_file, "fal no longer has this job" if job.get("lost")
                                                else "it is unknown whether fal accepted this job"))
@@ -193,9 +207,13 @@ class FalSeedanceVideo:
         try:
             res = self._wait(job)
             data = self._download(res["video"]["url"])
-            out.write_bytes(data)
-            job_file.unlink()
+            tmp = out.with_name(f".{out.name}.part")
+            tmp.write_bytes(data)
+            os.replace(tmp, out)
+            job.update(saved=True, seed=res.get("seed"))
+            _write_job(job_file, job)
         except NotReady:
+            self._count_collect(job_file, job)
             raise
         except ProviderError:  # fal reports the job itself failed: nothing left to collect
             job_file.unlink()
@@ -204,12 +222,23 @@ class FalSeedanceVideo:
             if isinstance(e, urllib.error.HTTPError) and e.code in {404, 410}:
                 _write_job(job_file, {**job, "lost": True})
                 raise NotReady(self._stuck_message(job_file, f"fal no longer has this job (HTTP {e.code})")) from e
+            self._count_collect(job_file, job)
             raise NotReady(f"fal job {job['request_id']} not collected yet ({e!r}); run `gen` again, it won't be "
                            f"charged twice. If this keeps happening, delete {job_file} to give the job up") from e
-        req = job["request"]
-        return VideoResult(path=out, model=job["model"], seconds=req["seconds"], cost_usd=job["cost_usd"],
-                           raw={"request_id": job["request_id"], "seed": res.get("seed")},
+        return self._result(job, out)
+
+    @staticmethod
+    def _result(job: dict, out: Path) -> VideoResult:
+        return VideoResult(path=out, model=job["model"], seconds=job["request"]["seconds"], cost_usd=job["cost_usd"],
+                           raw={"request_id": job["request_id"], "seed": job.get("seed")},
                            sent_prompt=job["sent_prompt"], sent_refs=job["sent_refs"])
+
+    @staticmethod
+    def _count_collect(job_file: Path, job: dict) -> None:
+        try:
+            _write_job(job_file, {**job, "collects": job.get("collects", 0) + 1})
+        except OSError:
+            pass  # only a counter; the job file itself is still there
 
     def _wait(self, job: dict) -> dict:
         deadline = time.time() + WAIT_SECONDS

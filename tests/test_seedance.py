@@ -13,11 +13,14 @@ import urllib.error
 from pathlib import Path
 from unittest import mock
 
+from dramaforge.cli import main
 from dramaforge.generate import BudgetExceeded, generate_episode
+from dramaforge.ledger import Ledger
+from dramaforge.media import MediaError
 from dramaforge.next_step import next_steps
 from dramaforge.project import Project
 from dramaforge.providers import fal_seedance, video_provider
-from dramaforge.providers.base import NotReady, ProviderError, VideoRequest
+from dramaforge.providers.base import AccountError, NotReady, ProviderError, VideoRequest
 from dramaforge.providers.fal_seedance import VERSIONS, FalSeedanceVideo, build_call
 from dramaforge.providers.mock import MockVideo
 from dramaforge.router import choose
@@ -43,7 +46,7 @@ class FakeFal:
             self.submits.append((url, body))
             if self.submit_error:
                 raise self.submit_error
-            return {"request_id": "r1", "status_url": Q + "/status", "response_url": Q}
+            return {"request_id": f"r{len(self.submits)}-{id(self)}", "status_url": Q + "/status", "response_url": Q}
         answer = self.status if url.endswith("/status") else self.result
         if isinstance(answer, Exception):
             raise answer
@@ -84,6 +87,16 @@ class SeedanceTest(unittest.TestCase):
         f = self.tmp / "src.mp4"
         MockVideo().generate(VideoRequest(episode=1, shot_id="X", prompt="x", seconds=6), f)
         return f.read_bytes()
+
+    @staticmethod
+    def locked(suffix):
+        real = Path.write_text
+
+        def write(path, *a, **kw):
+            if path.suffix == suffix:
+                raise PermissionError("locked")
+            return real(path, *a, **kw)
+        return write
 
     def image(self, name):
         f = self.tmp / name
@@ -139,10 +152,12 @@ class SeedanceTest(unittest.TestCase):
                 FalSeedanceVideo().generate(self.req(), out)
             fal.download_error = None
             res = FalSeedanceVideo().generate(self.req(), out)
+            fal.status = TimeoutError("offline")  # already on disk: no network needed
+            FalSeedanceVideo().generate(self.req(), out)
         self.assertEqual(len(fal.submits), 1)
         self.assertEqual(out.read_bytes(), b"clip")
         self.assertAlmostEqual(res.cost_usd, 4 * 0.3034)
-        self.assertEqual(list(self.tmp.glob(".*.fal-job")), [])
+        self.assertEqual(len(list(self.tmp.glob(".*.fal-job"))), 1)  # closed by generate.py, once recorded
 
     def test_still_running_job_is_kept(self):
         fal = FakeFal()
@@ -164,14 +179,194 @@ class SeedanceTest(unittest.TestCase):
         self.assertEqual(len(fal.submits), 1)
         self.assertEqual(next_steps(self.p)[0].kind, "human")
 
-    def test_rejected_submit_falls_back(self):
+    def test_rejected_submit_stops_the_shot(self):
         self.p.config.video_providers = ["seedance-fal", "seedance-2.5-fal"]
         fal = FakeFal()
         fal.submit_error = urllib.error.HTTPError(Q, 422, "x", None, io.BytesIO(b"bad"))
         with fal.patch():
             self.gen("P01")
-        self.assertEqual(len(fal.submits), 2)
+        self.assertEqual(len(fal.submits), 1)
         self.assertEqual(list(self.p.root.rglob(".*.fal-job")), [])
+        step = next_steps(self.p)[0]  # the others go on by themselves, this one doesn't
+        self.assertEqual(step.kind, "run")
+        self.assertNotIn("P01", step.command)
+
+    def test_no_balance_stops_everything_until_a_person_acts(self):
+        fal = FakeFal()
+        fal.submit_error = urllib.error.HTTPError(Q, 403, "x", None, io.BytesIO(b"Exhausted balance"))
+        with fal.patch(), self.assertRaises(AccountError):
+            self.gen()
+        self.assertEqual(len(fal.submits), 1)
+        self.assertEqual(list(self.p.root.rglob(".*.fal-job")), [])
+        step = next_steps(self.p)[0]
+        self.assertEqual(step.kind, "human")
+        self.assertIn("Exhausted balance", step.what)
+        self.p.config.video_providers = ["flow"]  # switching goes on at once
+        self.assertEqual(next_steps(self.p)[0].kind, "run")
+
+    def test_no_ffmpeg_means_no_spending(self):
+        fal = FakeFal(self.clip())
+        with fal.patch(), mock.patch("dramaforge.media.shutil.which", return_value=None):
+            for _ in range(3):
+                with self.assertRaises(MediaError):
+                    self.gen("P01")
+        self.assertEqual(fal.submits, [])
+
+    def test_errors_after_the_download_never_buy_again(self):
+        """Whatever breaks between saving the clip and closing the job, it is one submit, one ledger row."""
+        breaks = [mock.patch("dramaforge.generate.review_take", side_effect=FileNotFoundError("ffprobe")),
+                  mock.patch.object(Path, "write_text", autospec=True, side_effect=self.locked(".json")),
+                  mock.patch.object(Ledger, "record", side_effect=PermissionError("locked")),
+                  mock.patch.object(Project, "save_episode", side_effect=PermissionError("locked")),
+                  mock.patch.object(Path, "unlink", side_effect=PermissionError("locked"))]
+        for i, broken in enumerate(breaks):
+            shot = self.ep.shots[i]
+            shot.continue_from = None
+            fal = FakeFal(self.clip())
+            with self.subTest(i), fal.patch():
+                with broken, self.assertRaises(OSError):
+                    self.gen(shot.id)
+                self.ep = self.p.load_episode(1)
+                self.ep.shots[i].continue_from = None
+                self.gen(shot.id)
+                self.assertEqual(len(fal.submits), 1)
+                self.assertEqual(self.p.load_episode(1).shots[i].selected_take, f"takes/ep01/{shot.id}/t01.mp4")
+                self.assertEqual(sum(r["shot"] == shot.id for r in Ledger(self.p.root).entries()), 1)
+                self.assertEqual(list(self.p.root.rglob(".*.fal-job")), [])
+
+    def test_prompt_log_open_in_excel_does_not_stop_anything(self):
+        fal = FakeFal(self.clip())
+        with fal.patch(), mock.patch.object(Ledger, "_rewrite_csv", side_effect=PermissionError("locked")):
+            self.gen("P01")
+        self.assertEqual(len(fal.submits), 1)
+        self.assertIsNotNone(self.ep.shots[0].selected_take)
+        self.assertEqual(list(self.p.root.rglob(".*.fal-job")), [])
+
+    def test_bad_paid_takes_are_not_retried_by_next(self):
+        fal = FakeFal(b"not a video")
+        with fal.patch():
+            self.gen("P01")
+        self.assertEqual(len(fal.submits), 1 + self.p.config.auto_retry)
+        self.ep.shots = self.ep.shots[:1]
+        self.p.save_episode(self.ep)
+        with mock.patch("dramaforge.next_step.validate_episode", return_value=[]):
+            step = next_steps(self.p)[0]
+        self.assertEqual(step.kind, "human")
+        self.assertIn("already had a paid try", step.what)
+
+    def test_collecting_that_keeps_failing_goes_to_a_human(self):
+        fal = FakeFal()
+        fal.status = urllib.error.HTTPError(Q, 500, "x", None, None)
+        with fal.patch():
+            self.gen("P01")
+            self.assertEqual(next_steps(self.p)[0].kind, "run")
+            for _ in range(2):
+                self.gen("P01")
+        self.assertEqual(next_steps(self.p)[0].kind, "human")
+        self.assertEqual(len(fal.submits), 1)
+
+    def test_strange_status_url_keeps_the_job(self):
+        fal = FakeFal()
+        with fal.patch():
+            fal.status = NotReady("unexpected fal URL")
+            self.gen("P01")
+            self.gen("P01")
+        self.assertEqual(len(fal.submits), 1)
+
+    def test_upscaled_take_does_not_hide_the_open_job(self):
+        d = self.p.takes_dir(1, "P01")
+        fal = FakeFal(self.clip())
+        fal.download_error = TimeoutError("slow")
+        with fal.patch():
+            self.gen("P01")
+            (d / "t01_1080p.json").write_text("{}", encoding="utf-8")
+            fal.download_error = None
+            self.gen("P01")
+        self.assertEqual(len(fal.submits), 1)
+
+    def test_collect_after_the_project_moved(self):
+        fal = FakeFal(self.clip())
+        fal.download_error = TimeoutError("slow")
+        with fal.patch():
+            self.gen("P01")
+            shutil.move(self.p.root, self.tmp / "elsewhere")
+            self.p = Project.load(self.tmp / "elsewhere")
+            self.p.config.video_providers = ["seedance-fal"]
+            self.ep = self.p.load_episode(1)
+            fal.download_error = None
+            self.gen("P01")
+        self.assertEqual(len(fal.submits), 1)
+        self.assertIsNotNone(self.ep.shots[0].selected_take)
+
+    def test_late_forced_job_respects_a_newer_pick(self):
+        fal = FakeFal(self.clip())
+        shot = self.ep.shots[0]
+        with fal.patch():
+            self.gen("P01")
+            fal.download_error = TimeoutError("slow")
+            generate_episode(self.p, self.ep, resolution="360p", takes=1, only=["P01"], force=True, log=QUIET)
+            self.assertNotIn("--force", next_steps(self.p)[0].command)
+            job = next(self.p.root.rglob(".*.fal-job"))
+            saved, fal.download_error = job.read_bytes(), None
+            self.gen("P01")  # nothing changed since: the re-render replaces the pick
+            self.assertTrue(shot.selected_take.endswith("t02.mp4"))
+            job.write_bytes(saved)
+            shot.selected_take, shot.trim_start = "takes/ep01/P01/t09.mp4", 0.4  # the user picked another one
+            self.gen("P01")
+        self.assertEqual((shot.selected_take, shot.trim_start), ("takes/ep01/P01/t09.mp4", 0.4))
+        self.assertEqual(len(fal.submits), 2)
+
+    # ---- the two workflows alternate
+    def test_switching_back_and_forth_loses_nothing(self):
+        main(["workflow", str(self.p.root), "seedance-2.5-fal"])
+        self.assertEqual(Project.load(self.p.root).config.video_providers, ["seedance-2.5-fal", "flow"])
+        main(["workflow", str(self.p.root), "flow"])
+        main(["workflow", str(self.p.root), "seedance"])  # remembers the version
+        self.p = Project.load(self.p.root)
+        self.assertEqual(self.p.config.video_providers, ["seedance-2.5-fal", "flow"])
+        self.assertEqual(self.p.config.title, Project.load(POC).config.title)
+
+        fal = FakeFal(self.clip())
+        fal.download_error = TimeoutError("slow")
+        with fal.patch():
+            self.gen("P01")  # paid job open, then switch to Flow
+            main(["workflow", str(self.p.root), "flow"])
+            self.p = Project.load(self.p.root)
+            self.assertIn("no new charge", next_steps(self.p)[0].what)
+            with mock.patch.dict(os.environ, {"FAL_KEY": ""}):  # can't collect now: Flow goes on
+                self.assertEqual((next_steps(self.p)[0].kind, next_steps(self.p)[0].command.split()[1]), ("run", "gen"))
+                self.gen("P01")
+            self.assertTrue((self.p.root / "handoff/ep01_P01_t02.json").exists())
+            fal.download_error = None
+            self.gen("P01")
+            self.assertEqual(self.ep.shots[0].selected_take, "takes/ep01/P01/t01.mp4")
+            # a Flow clip downloaded before switching to Seedance is used, not bought again
+            self.gen("P02")
+            (self.p.root / "handoff/inbox/ep01_P02_t01.mp4").write_bytes(self.clip())
+            main(["workflow", str(self.p.root), "seedance"])
+            self.p = Project.load(self.p.root)
+            step = next_steps(self.p)[0]
+            self.assertEqual(step.kind, "run")
+            self.assertTrue(step.command.endswith("--shots P02"), step.command)
+            self.gen("P02")
+        self.assertEqual(self.ep.shots[1].selected_take, "takes/ep01/P02/t01.mp4")
+        self.assertEqual(len(fal.submits), 1)
+
+    def test_flow_failure_never_turns_into_a_paid_call(self):
+        self.p.config.video_providers = ["flow", "seedance-fal"]
+        fal = FakeFal()
+        with fal.patch(), mock.patch("dramaforge.providers.flow_handoff._copy_assets",
+                                     side_effect=PermissionError("locked")):
+            self.gen("P01")
+        self.assertEqual(fal.submits, [])
+
+    def test_new_flow_clip_of_a_picked_shot_can_be_filed(self):
+        self.p.config.video_providers = ["flow"]
+        self.ep.shots[0].selected_take = "takes/ep01/P01/t01.mp4"
+        self.p.save_episode(self.ep)
+        generate_episode(self.p, self.ep, resolution="360p", takes=1, only=["P01"], force=True, log=QUIET)
+        (self.p.root / "handoff/inbox/ep01_P01_t01.mp4").write_bytes(b"x")
+        self.assertTrue(next_steps(self.p)[0].command.endswith("--shots P01 --force"))
 
     def test_local_write_error_keeps_the_paid_job(self):
         self.p.config.video_providers = ["seedance-fal", "seedance-2.5-fal"]
@@ -259,11 +454,14 @@ class SeedanceTest(unittest.TestCase):
             generate_episode(self.p, self.ep, resolution="360p", takes=1, log=QUIET)
         self.assertEqual(fal.submits, [])
 
-    def test_next_asks_before_paid_generation(self):
+    def test_next_uses_the_key_when_there_is_one_and_stops_when_not(self):
         step = next_steps(self.p)[0]
-        self.assertEqual(step.kind, "human")
-        self.assertIn("US$", step.what)
+        self.assertEqual(step.kind, "run")
+        self.assertIn("at most US$", step.what)
         self.assertIn("gen", step.command)
+        self.p.config.budget_usd = 0.1
+        self.assertEqual(next_steps(self.p)[0].kind, "human")
+        self.p.config.budget_usd = None
         with mock.patch.dict(os.environ, {"FAL_KEY": ""}):
             step = next_steps(self.p)[0]
         self.assertEqual(step.kind, "human")
@@ -274,7 +472,7 @@ class SeedanceTest(unittest.TestCase):
         generate_episode(self.p, self.ep, resolution="360p", takes=1, only=["P01"], log=QUIET)
         self.assertEqual(next_steps(self.p)[0].kind, "browser")
         self.p.config.video_providers = ["seedance-fal"]
-        self.assertIn("approve paid generation", next_steps(self.p)[0].what)
+        self.assertIn("paid: about", next_steps(self.p)[0].what)
         self.ep.shots[0].provider = "flow"  # still pinned to Flow -> the card counts
         self.p.save_episode(self.ep)
         self.assertEqual(next_steps(self.p)[0].kind, "browser")
@@ -289,7 +487,7 @@ class SeedanceTest(unittest.TestCase):
         self.assertEqual(step.kind, "run")
         self.assertTrue(step.command.endswith("--shots P01"))
         self.p.config.video_providers = ["seedance-fal"]
-        self.assertEqual(next_steps(self.p)[0].kind, "human")
+        self.assertEqual(next_steps(self.p)[0].command, step.command)
 
     def test_one_impossible_shot_does_not_hold_up_the_rest(self):
         self.p.config.video_providers = ["flow"]

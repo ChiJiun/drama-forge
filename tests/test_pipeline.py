@@ -35,11 +35,13 @@ class PipelineTest(unittest.TestCase):
         ep = self.p.load_episode(1)
         self.assertEqual(validate_episode(ep, self.p.bible, self.p.config.spec), [])
 
-    def test_router_skips_unavailable_and_falls_back(self):
+    def test_missing_key_stops_unless_cheapest_is_asked_for(self):
         self.p.config.video_providers = ["gemini-omni", "seedance-fal", "mock"]
         shot = self.p.load_episode(1).shots[0]
+        self.assertIsNone(choose(self.p, 1, shot, "720p").provider)  # no key: stop, don't switch
+        self.p.config.route_strategy = "cheapest"
         c = choose(self.p, 1, shot, "720p")
-        self.assertEqual(c.provider, "mock")  # no keys in CI -> falls through to mock
+        self.assertEqual(c.provider, "mock")
         self.assertTrue(any("not available" in r for r in c.reasons))
 
     def test_flow_handoff_writes_card_and_ingests(self):

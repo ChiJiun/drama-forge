@@ -14,7 +14,7 @@
                  ▼                                  ▼
            ┌──────────┐  prompts.py 組 prompt ┌──────────────┐
            │  router  │──────────────────────▶│  providers/  │ mock | gemini-omni | seedance-fal | flow(交接)
-           └────┬─────┘  失敗→下一家            └──────┬───────┘
+           └────┬─────┘  失敗→停下            └──────┬───────┘
                 ▼                                     ▼
            takes/epXX/SYY/tNN.mp4 + .json  ──▶  review（自動檢查）──▶ select（人/agent 選版）
                                                                           │
@@ -35,7 +35,7 @@
 | 用 @ 指定素材、只改某一鏡 | `gen --shots S07 --force` 只重生該鏡；`select -e 1 S07 t03 --trim 0.4` 換版 |
 | 分鏡檢視 | `board`：一頁 HTML，縮圖、時間碼、景別、動作、台詞、供應商、審片結果，給人確認 |
 | 組時間軸 | 分鏡的順序與 `duration` 就是時間軸；`build` 一次輸出 |
-| 選不同模型 | `router`：依能力（長度、參考圖數、首尾影格、9:16、解析度）與價格自動選，失敗自動換下一家 |
+| 選不同模型 | `router`：檢查能力（長度、參考圖數、首尾影格、9:16、解析度）並估價；`workflow` 切換 Flow／Seedance，失敗就停下，不自動換 |
 | Skills | `skills/*.md`：可重用的 prompt 寫法、審片清單，agent 每次照著用 |
 | 匯出到剪映 | `build/epXX/` 有每鏡正規化後的片段、`subs.srt`、`vo.wav`，可直接拉進剪映或 DaVinci 精修 |
 
@@ -89,7 +89,7 @@
   "lines": [{"speaker": "redcoat", "text": "你……看得到我嗎？", "start": 0.6,
              "mode": "vo", "style": "很輕、沙啞"}],  // vo=TTS 配音 native=模型對白 caption=畫面文字
   "sfx": "dripping water", "keep_native_audio": true,
-  "provider": null,                        // 指定某一家；null = router 自己選
+  "provider": null,                        // 指定某一家；null = 用目前的流程
   "continue_from": null,                   // 填前一鏡 id：用它剪點那一格當首影格
   "selected_take": null, "trim_start": 0.0 // 由 gen/select 填
 }
@@ -106,4 +106,4 @@
   見 [07-seedance.md](07-seedance.md)。
 
 `plan` 會依目前設定印出每鏡的供應商與估價；`ledger` 印出已花費的估計值。
-設了 `budget_usd` 後，`gen` 在「已記錄花費 + 這一次估價」會超過上限時停下，不呼叫供應商。
+設了 `budget_usd` 後，`gen` 在「已記錄花費 + 已送出未收回的工作 + 這一次估價」會超過上限時停下，不呼叫供應商。

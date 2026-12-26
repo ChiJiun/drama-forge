@@ -22,7 +22,7 @@ dramaforge/
   schema.py       project / bible / episode / shot 的資料結構與驗證
   project.py      專案資料夾讀寫
   prompts.py      從 bible + 分鏡組出每鏡 prompt
-  router.py       依能力表與價格挑供應商，失敗換下一家
+  router.py       檢查目前流程能不能做這一鏡、估價；不自動換供應商
   providers/      mock | gemini（Omni Flash / 圖片 / TTS）| fal_seedance（2.0／Fast／2.5／2.6）| elevenlabs | flow_handoff
   generate.py     逐鏡生成、收件、自動審片、自動重生、continue_from 抽首影格
   flow_batch.py   Flow 工作卡（handoff/BATCH.md、AGENT_PROMPT.md）、ingest、upscale 卡、點數估算
@@ -46,6 +46,7 @@ AGENTS.md  給 agent 的工作守則
 ```bash
 python -m dramaforge validate myshow
 python -m dramaforge next myshow                # 自動判斷下一步
+python -m dramaforge workflow myshow seedance   # 切換影片流程（flow／seedance）
 python -m dramaforge refs myshow                # 定裝圖工作卡 / 收件
 python -m dramaforge flow myshow                # 寫出 Flow 工作卡
 python -m dramaforge flow myshow ingest --from ~/Downloads
@@ -70,7 +71,7 @@ python -m dramaforge archive myshow             # 過程檔 zip
 - Flow 額度：360p 每秒 1 點、720p 每秒 3 點、超過 10 秒加倍；10 秒內升 1080p 免費。Pro 每月 1,000 點 + 每天 50 點。
 
 - Windows 11：全套測試通過；含空白與中文的路徑下，`demo` 用 mock 從 refs 跑到 archive 正常。
-- Seedance：可用 `video_providers` 一行切換，用假的 HTTP 回應測過，**還沒用真的 FAL_KEY 驗證**。
+- Seedance：獨立流程，用 `workflow` 指令和 Flow 交替；有額度就用、沒有就停。用假的 HTTP 回應測過，**還沒用真的 FAL_KEY 驗證**。
 - `reels15`、`reels15b` 的影片檔不在 git 裡，新 clone 要先把原機器的 `takes/` 複製過來才能 `build`。
 
 ## 5. 最大的痛點：檔案搬運
@@ -116,5 +117,5 @@ Flow 沒有 API，也沒有「存到雲端硬碟」。雲端瀏覽器下載的�
 
 ## 7. 給 agent 的規則重點
 - 不要在 commit / PR 留 Claude 署名。合併後刪掉不需要的分支與 worktree。
-- 付費 API 前先問；Flow 用額度前在報告寫預計點數。
+- 付費影片：使用者設了 `FAL_KEY` 並切到 Seedance，就可在 `budget_usd` 內使用；其他付費 API（圖片、TTS）先問。Flow 用額度前在報告寫預計點數。
 - 每次生成都要進 ledger，比賽可要求 14 天內交 prompt 與中間檔。

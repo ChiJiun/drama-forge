@@ -15,7 +15,8 @@ Antigravity 直接讀這個檔，Claude Code 透過 `CLAUDE.md` 匯入；規則�
 
 不確定下一步時，跑 `dramaforge next PROJECT`。它只讀不寫，依專案狀態回傳下一步：
 `[run]` 是直接執行的指令，`[browser]` 是到 Google Flow 照 `handoff/BATCH.md` 生成並下載，
-`[human]` 是要使用者決定或修改的事（包含付費生成前的同意，會附上估價）。做完一步再跑一次，直到它說 nothing to do。
+`[human]` 是要使用者決定或修改的事（例如沒有金鑰、餘額或預算用完、付過費但沒有可用的版本）。做完一步再跑一次，直到它說 nothing to do。
+指令以 `error:` 結束就停下來回報，不要重跑同一個付費指令。
 
 ## 工作迴圈（一集）
 
@@ -25,7 +26,7 @@ Antigravity 直接讀這個檔，Claude Code 透過 `CLAUDE.md` 匯入；規則�
 3. **檢查**：`dramaforge validate PROJECT -e N`，`-` 開頭的錯誤要改到全過，`~` 開頭的提醒逐條判斷。
    再跑 `dramaforge fit PROJECT -e N --apply`，讓每句配音都講得完。
 4. **給使用者看分鏡**：`dramaforge board PROJECT -e N` 產生 `out/epNN_board.html`，請使用者確認故事節奏。
-5. **估價**：`dramaforge plan PROJECT -e N`（草稿）與 `--final`。把估價給使用者看，**等使用者同意才花錢**。
+5. **估價**：`dramaforge plan PROJECT -e N`（草稿）與 `--final`。把估價給使用者看。Seedance 流程有金鑰就會直接花錢，見下方「兩套影片流程」。
 6. **草稿生成**：`dramaforge gen PROJECT -e N`。自動審片會擋掉黑畫面、跳切、太短的 take 並重生（`auto_retry`）。
    遇到 `flow` 工作卡，跑 `dramaforge flow PROJECT`，照 `handoff/BATCH.md` 一次做完或交給使用者。
    動作要接上一鏡時，在分鏡填 `continue_from`，上一鏡選好版本後這一鏡才會生成。
@@ -51,11 +52,30 @@ Antigravity 直接讀這個檔，Claude Code 透過 `CLAUDE.md` 匯入；規則�
 - 第一次用 Flow 會出現歡迎與隱私說明（資料保存、人工審查員可能查看），那是使用者本人要看過並按「繼續」的步驟，agent 不代按。
 - 下載的檔案不論在下載資料夾或使用者上傳到對話（沒有副檔名也可以），都用 `flow ingest --from <資料夾>` 收件。
 
-## 換影片模型（Flow ↔ Seedance）
+## 兩套影片流程：Flow 與 Seedance
 
-改 `project.json` 的 `video_providers` 就好，分鏡、bible、prompt 都不用動；只換某一鏡則在分鏡填 `provider`。
-可用名稱看 `dramaforge providers PROJECT`，Seedance 各版本的差異與價格見 `docs/07-seedance.md`。
-換之前先跑 `plan` 給使用者看估價。`.fal-job` 是已付費的工作紀錄，不要自己刪。同一集盡量不混用模型，臉和色調會跑掉。
+一次只用一套，不會自動換；兩套共用分鏡、bible 和選好的版本，隨時可以交替。
+
+```bash
+dramaforge workflow PROJECT            # 看目前用哪一套
+dramaforge workflow PROJECT seedance   # 換到 Seedance（也可以填版本，如 seedance-2.5-fal）
+dramaforge workflow PROJECT flow       # 換回 Flow
+```
+
+| | Flow | Seedance |
+|---|---|---|
+| 用什麼付 | 訂閱點數 | `FAL_KEY` 帳戶餘額 |
+| 怎麼跑 | `gen` 出工作卡 → 瀏覽器生成下載 → `flow ingest` → `gen` 收件 | `gen` 直接生成並收件 |
+| 用完時 | 瀏覽器 agent 停下回報 | `gen` 停下，`next` 給 `[human]` |
+
+- **有額度就用，沒有就停**：使用者設了 `FAL_KEY` 並切到 Seedance，就代表同意在 `budget_usd` 內花費，不用每鏡再問。
+  沒有金鑰、餘額或預算用完時停下來回報；**agent 不要自己切換流程**，由使用者決定。
+- 每個付費鏡頭 `next` 只會自動跑一次（含 `auto_retry` 重試）；沒有可用版本就交給使用者看。
+- 切換後會先收已經做好的東西：付過錢的 Seedance 工作、已下載的 Flow 影片，都不會重做。
+- `.fal-job` 是已付費的工作紀錄，不要自己刪。只換某一鏡就在分鏡填 `provider`。
+- 同一集盡量不混用，臉和色調會跑掉。版本與價格見 `docs/07-seedance.md`。
+- 這裡只管影片。`image_providers`、`tts_providers` 若設成付費服務（gemini、elevenlabs），`refs`、`fit`、`build`
+  會直接花錢，執行前要先問使用者。
 
 ## 安全與規則
 
@@ -78,8 +98,9 @@ Antigravity 直接讀這個檔，Claude Code 透過 `CLAUDE.md` 匯入；規則�
    Seedance 出新版本時不用寫 class，在 `fal_seedance.py` 的 `VERSIONS` 加一列。
 2. 在 `providers/__init__.py` 註冊名稱。router、`plan`、`next`、ledger 只看 `caps`，不用改。
 3. `usd_per_second` 一定要填；沒有單價時，設了 `budget_usd` 的專案會拒絕生成。
-4. 失敗丟 `ProviderError`（換下一家）；工作已送出但還沒拿到檔案丟 `NotReady`（留著下次再收，不重複付費）。
-   付費 API 要在送出**前**就留下工作紀錄，送出結果不明時丟 `NotReady`，不可以換下一家；做法照 `fal_seedance.py`。
+4. 失敗丟 `ProviderError`（這一鏡停下）；金鑰或餘額問題丟 `AccountError`（整批停下）；工作已送出但還沒拿到檔案丟 `NotReady`（留著下次再收，不重複付費）。
+   付費 API 要在送出**前**就留下工作紀錄，送出結果不明時丟 `NotReady`；
+   紀錄由 `generate.py` 在審片、記帳、選片都存好後才刪。做法照 `fal_seedance.py`。
 5. 仿照 `tests/test_seedance.py`，把 HTTP 換成假的來測。
 
 做完一段就更新 `docs/05-development.md` 的現況與待辦，下一個 agent 才接得上。
