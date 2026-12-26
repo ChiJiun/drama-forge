@@ -88,7 +88,7 @@ def _fit(lines: list[str], width: int, height: int, biggest: int) -> tuple[int, 
         return whole, lines
     fallback = None
     for size in range(biggest, 35, -4):
-        if fallback and size < 60:
+        if fallback and size < 52:
             break
         parts = [_wrap(ln, width / size) for ln in lines]
         if None not in parts and sum(map(len, parts)) * size * 1.5 <= height:

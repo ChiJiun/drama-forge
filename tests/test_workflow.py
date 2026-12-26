@@ -451,7 +451,8 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(len(sizes), 1)
         words("紙張", "印刷表格", ["，甲：乙"])
         rules = ["一、凌晨三點後不要開後門，也不要回應敲門聲", "二、看到穿雨衣的客人請低頭"]
-        self.assertFalse({"一、", "二、"} & set(words("紙張", "印刷", rules)))
+        self.assertEqual(words("紙張", "印刷", rules),
+                         ["一、凌晨三點後不要開後門，", "也不要回應敲門聲", "二、看到穿雨衣的客人請低頭"])
         self.assertEqual(len({r.split("\\fs")[1].split("\\")[0] for r in
                               layout("紙張", "印刷", ["①不要回頭", "②不要應門", "③不要說話"]).rows if "\\fs" in r}), 1)
 
