@@ -6,75 +6,98 @@
       "id": "Y01",
       "duration": 5.0,
       "size": "MS",
+      "action": "late at night, the boss walks up to the counter smiling and hands Azhe a red envelope with both hands, then speaks",
       "location": "store",
       "characters": [
         "boss",
         "azhe"
       ],
-      "action": "late at night, the boss walks up to the counter smiling and hands Azhe a red envelope with both hands, then speaks",
       "camera": "static, eye level, both at the counter",
       "kind": "ref2v",
+      "gen_seconds": null,
+      "first_frame": null,
+      "last_frame": null,
       "lines": [
         {
           "speaker": "boss",
           "text": "阿哲，今年辛苦了，年終。",
-          "start": 1.5,
+          "start": 1.8,
           "mode": "native",
           "style": "熱情、拍拍肩"
         }
       ],
       "sfx": "fridge hum",
       "keep_native_audio": true,
-      "notes": "鉤子：期待（紅包＝年終獎金）"
+      "provider": null,
+      "continue_from": null,
+      "notes": "鉤子：期待（紅包＝年終獎金）",
+      "selected_take": "takes/ep01/Y01/t01.mp4",
+      "trim_start": 0.0
     },
     {
       "id": "Y02",
       "duration": 5.0,
       "size": "CU",
+      "action": "Azhe opens the red envelope excitedly, pulls out only a folded sheet of paper with a printed table, his smile freezes, he speaks",
       "location": "store",
       "characters": [
         "azhe"
       ],
-      "action": "Azhe opens the red envelope excitedly, pulls out only a folded sheet of paper with a printed table, his smile freezes, he speaks",
       "camera": "close-up, slow push-in",
       "kind": "ref2v",
+      "gen_seconds": null,
+      "first_frame": null,
+      "last_frame": null,
       "lines": [
         {
           "speaker": "azhe",
           "text": "店長……這是排班表？",
-          "start": 2.4,
+          "start": 3.4,
           "mode": "native",
           "style": "笑容僵住、困惑"
         }
       ],
       "sfx": "paper rustle",
       "keep_native_audio": true,
-      "notes": "反轉：期待 vs 現實（比較型鉤子）"
+      "provider": null,
+      "continue_from": null,
+      "notes": "反轉：期待 vs 現實（比較型鉤子）",
+      "selected_take": "takes/ep01/Y02/t01.mp4",
+      "trim_start": 0.0
     },
     {
       "id": "Y03",
       "duration": 5.0,
       "size": "MCU",
+      "action": "over Azhe's shoulder onto the boss, who grins proudly and gives a thumbs-up as he speaks",
       "location": "store",
       "characters": [
         "boss",
         "azhe"
       ],
-      "action": "over Azhe's shoulder onto the boss, who grins proudly and gives a thumbs-up as he speaks",
       "camera": "over-the-shoulder, static",
       "kind": "ref2v",
+      "gen_seconds": null,
+      "first_frame": null,
+      "last_frame": null,
       "lines": [
         {
           "speaker": "boss",
           "text": "對啊，過年七天你全包！",
-          "start": 0.8,
+          "start": 1.4,
           "mode": "native",
           "style": "得意、比讚"
         }
       ],
       "sfx": "",
       "keep_native_audio": true,
-      "notes": "笑點收尾"
+      "provider": null,
+      "continue_from": null,
+      "notes": "笑點收尾",
+      "selected_take": "takes/ep01/Y03/t01.mp4",
+      "trim_start": 0.0
     }
-  ]
+  ],
+  "bgm": null,
+  "bgm_gain_db": -18.0
 }
