@@ -17,7 +17,7 @@ Flova 是「agent 主導」的影片工作區，官方文件描述的流程是�
 9. **持久化**：劇本、參考、結果、決定都存在專案裡，不必重講背景。
 
 對應到 drama-forge：`episodes/*.shots.json` 是分鏡、`bible.json` 是角色與場景參考庫、
-`takes/` 保留每一版、`select` 指令是「只換某一鏡」、`skills/` 是可重用 prompt 寫法、
+`takes/` 保留每一版、`select` 指令是「只換某一鏡」、`.claude/skills/` 是可重用的做法與 prompt 寫法、
 `log/` 是持久化與過程檔。見 [02-architecture.md](02-architecture.md)。
 
 ## 影片生成服務比較（直式短劇角度）

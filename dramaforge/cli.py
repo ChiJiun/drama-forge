@@ -1,18 +1,22 @@
 """dramaforge command line.
 
   dramaforge next PROJECT [-e 1]               what to do next (the agent loop's single entry point)
+  dramaforge run PROJECT [-e 1] [--from DIR]   do every step that needs nobody, stop where someone is needed
   dramaforge init PROJECT --title 名稱
   dramaforge import PROJECT 劇本.md             new project from a filled templates/script-template.md
   dramaforge validate PROJECT [-e 1]
   dramaforge providers PROJECT                 which providers are usable right now
-  dramaforge workflow PROJECT [flow|seedance]  show or switch the video workflow (or a provider name)
+  dramaforge workflow PROJECT [flow|gemini-app|seedance|gemini-omni] [--account 名稱] [--credits N]
+                                               show or switch the video workflow; moves cards and material along
   dramaforge fit PROJECT -e 1 [--apply]        lengthen shots so every voice line fits
   dramaforge plan PROJECT -e 1 [--final]       provider choice + cost estimate per shot
   dramaforge refs PROJECT                      character sheets / location plates (image provider)
   dramaforge gen PROJECT -e 1 [--shots S01,S02] [--takes 2] [--final] [--force]
   dramaforge takes PROJECT -e 1                list takes, review notes, selection
   dramaforge board PROJECT -e 1                storyboard review page (HTML) -> out/
-  dramaforge flow PROJECT                      Google Flow cards: status, BATCH.md, AGENT_PROMPT.md
+  dramaforge approve PROJECT -e 1 [--final]    the user agreed to the storyboard (or to the finished episode)
+  dramaforge review PROJECT -e 1 [S03 pass|fail --note ...]   frames of picked takes next to their references
+  dramaforge flow PROJECT                      Flow / Gemini app cards: status, BATCH.md, pack/, AGENT_PROMPT.md
   dramaforge flow PROJECT ingest --from DIR    match downloads to cards (no renaming)
   dramaforge flow PROJECT upscale [-e 1]       free 1080p upscale cards for picked Flow takes
   dramaforge select PROJECT -e 1 S03 t02 [--trim 0.5]
@@ -28,22 +32,25 @@ import argparse
 import json
 import sys
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from .assemble import assemble_episode, check_spec
 from .audio import fit_durations
 from .board import build_board
-from .flow_batch import flow_status, ingest, make_upscale_cards
+from .flow_batch import flow_status, ingest, load_cards, make_upscale_cards, move_cards, todo
 from .lint import lint_episode
 from .generate import committed_cost, existing_takes, generate_episode
 from .ledger import Ledger
 from .poc import poc_report
-from .next_step import next_steps
+from .next_step import cards_to_move, next_steps
 from .media import MediaError
 from .project import Project
 from .providers import (IMAGE_PROVIDERS, TTS_PROVIDERS, VIDEO_PROVIDERS, image_provider,
                         tts_provider, video_provider, workflow_family)
 from .providers.base import ImageRequest, NotReady, ProviderError
+from .providers.flow_handoff import HANDOFF
+from .review import approve, expected, not_looked_at, record_look, sheet
 from .router import plan
 from .schema import OutputSpec, SchemaError, validate_episode
 from .script_import import import_script
@@ -97,14 +104,21 @@ def cmd_providers(a):
 
 def cmd_workflow(a):
     p = Project.load(a.project)
-    if a.name:
-        p.use_workflow(workflow_family(a.name))
+    if a.name or a.account is not None or a.credits is not None:
+        family = workflow_family(a.name) if a.name else [p.config.video_providers[0]]
+        settings = {k: v for k, v in (("account", a.account), ("flow_credits_available", a.credits)) if v is not None}
+        images = p.config.image_providers
+        if family[0] in HANDOFF and images[0] in HANDOFF:  # pictures are made in the same app
+            settings["image_providers"] = [family[0]] + [n for n in images if n != family[0]]
+        p.use_workflow(family, **settings)
+        _move(p, family[0])
     names = p.config.video_providers
     if p.config.route_strategy == "cheapest":
         print(f"cheapest of: {', '.join(names)}  (route_strategy; set it to \"order\" to use one workflow)")
     else:
         prov = video_provider(names[0], p.root)
         print(f"in use: {prov.name} ({'ready' if prov.available() else 'needs key/SDK, gen will stop'})"
+              + (f"; account: {p.config.account}" if p.config.account else "")
               + (f"; standby: {', '.join(names[1:])}" if names[1:] else ""))
         if any(prov.caps.usd_per_second.values()) and p.config.budget_usd is None:
             print("  paid per second and budget_usd is not set: only your account balance limits spending")
@@ -112,6 +126,25 @@ def cmd_workflow(a):
         pins = [f"{s.id}={s.provider}" for s in p.load_episode(n).shots if s.provider]
         if pins:
             print(f"  ep{n:02d} shots with their own provider (not switched): {', '.join(pins)}")
+
+
+def _move(p: Project, name: str) -> None:
+    """Take the open cards along. Costs nothing: it only writes cards."""
+    move_cards(p)
+    if name not in HANDOFF:
+        kept = [c["card"] for c in todo(load_cards(p)) if c["type"] == "video" and c.get("replaces")]
+        print("finished takes stay in takes/" + (f"; not redone by themselves, they have a take already: {', '.join(kept)}"
+                                                 if kept else ""))
+        return
+    for n, ids in cards_to_move(p).items():
+        generate_episode(p, p.load_episode(n), resolution=p.config.draft_resolution, takes=p.config.takes_per_shot,
+                         only=ids, force=True, reload=True, log=lambda *_: None)
+    images = p.config.image_providers[0]
+    if images in HANDOFF and any(c["type"] == "image" and c["provider"] != images for c in todo(load_cards(p))):
+        cmd_refs(argparse.Namespace(project=p.root, force=False))
+    st = flow_status(p)  # writes the sheet, the material and the brief for the new tool
+    print(f"moved: {len(st['todo'])} open cards -> {st['batch'].relative_to(p.root).as_posix()}; "
+          "material to upload: handoff/pack/ (finished takes stay in takes/)")
 
 
 def cmd_fit(a):
@@ -152,7 +185,7 @@ def cmd_flow(a):
         if r.stopped:
             print("  STOPPED:", r.stopped)
         print(f"{len(r.matched)} matched" + (" (dry run, nothing copied)" if a.dry_run else
-                                            "; now run `gen` / `refs` to file them"))
+                                            "; `run` files them and goes on"))
         return
     if a.action == "upscale":
         made = make_upscale_cards(p, _eps(p, a.episode))
@@ -163,7 +196,7 @@ def cmd_flow(a):
         print(f"  {c['card']:24} {c['type']:7} {state}")
     for f in st["stray"]:
         print(f"  ! inbox file matches no card: {f}")
-    print(f"{len(st['todo'])} to do (~{st['credits']:.0f} Flow credits); "
+    print(f"{len(st['todo'])} to do" + (f" (~{st['credits']:.0f} Flow credits)" if st["credits"] else "") + "; "
           f"sheet: {st['batch'].relative_to(p.root)}; agent brief: {st['agent'].relative_to(p.root)}")
 
 
@@ -235,11 +268,12 @@ def cmd_refs(a):
         out = p.p("refs", f"{loc.id}_plate.png")
         if out.exists() and not a.force:
             continue
-        prompt = f"Empty location plate, vertical 9:16, no people. {loc.description.rstrip('.')}. Style: {p.bible.style}. Avoid: {p.bible.negative}"
+        prompt = f"Empty location plate, vertical 9:16, no people, signs and posters left blank. {loc.description.rstrip('.')}. Style: {p.bible.style}. Avoid: {p.bible.negative}"
         make(prompt, out)
     if waiting:
-        print(f"{waiting} image cards waiting in handoff/ (run `dramaforge flow`, then `flow ingest`, then `refs` again)")
-    print("Add the sheets you approve to bible.json ref_images.")
+        print(f"{waiting} image cards waiting in handoff/ (`dramaforge run` tells how to go on)")
+    if any(not x.ref_images for x in [*p.bible.characters, *p.bible.locations]):
+        print("Add the sheets you approve to bible.json ref_images.")
 
 
 def cmd_gen(a):
@@ -298,6 +332,56 @@ def cmd_poc(a):
     m = poc_report(p, p.load_episode(a.episode or 1))
     print(json.dumps({k: m[k] for k in ("continuity", "lipsync", "speed_cost", "spec_problems")},
                      ensure_ascii=False, indent=2))
+
+
+def cmd_approve(a):
+    p = Project.load(a.project)
+    approve(p, a.episode, "final" if a.final else "storyboard")
+    print(f"ep{a.episode:02d}: {'finished episode' if a.final else 'storyboard'} approved")
+
+
+def cmd_review(a):
+    p = Project.load(a.project)
+    ep = p.load_episode(a.episode)
+    if a.verdict:
+        shot = next((s for s in ep.shots if s.id == a.shot), None)
+        if shot is None:
+            raise SchemaError(f"no shot {a.shot} in ep{a.episode:02d}")
+        record_look(p, ep, shot, a.verdict, a.note)
+        print(f"{a.shot}: {a.verdict}" + ("; unpicked, `gen` makes a new take" if a.verdict == "fail" else ""))
+        return
+    ids = [a.shot] if a.shot else not_looked_at(p, ep)
+    shots = [s for s in ep.shots if s.id in ids and s.selected_take]
+    with ThreadPoolExecutor(3) as pool:
+        for s, picture in zip(shots, pool.map(lambda s: sheet(p, ep, s), shots)):
+            print(f"{s.id}  {picture}\n      {expected(p, s)}")
+    print(f"{len(shots)} to look at; then: dramaforge review {p.root} -e {ep.number} SHOT pass|fail --note ...")
+
+
+def cmd_run(a):
+    """`next` in a loop, as long as the next step is a command."""
+    done: set[tuple[str, str]] = set()
+    if a.src:
+        cmd_flow(argparse.Namespace(project=a.project, action="ingest", src=a.src, dry_run=False, episode=None))
+    while True:
+        p = Project.load(a.project)
+        steps = next_steps(p, a.episode)
+        if not steps:
+            print("nothing to do: every episode is built and up to date")
+            return
+        st = steps[0]
+        if st.kind != "run" or (st.what, st.command) in done:
+            if st.kind == "run":
+                print("stopped: this step was just run and is still the next one")
+            if st.kind == "browser":  # leave the sheet, the material and the brief ready for the browser
+                main(["flow", str(p.root)])
+            for x in steps:
+                print(x)
+            return
+        done.add((st.what, st.command))
+        print(f"> {st.what}", flush=True)
+        verb, rest = st.command.removeprefix("dramaforge ").split(" ", 1)
+        main([verb, str(p.root), *rest.removeprefix(str(p.root)).split()])  # the path may contain spaces
 
 
 def cmd_next(a):
@@ -365,7 +449,13 @@ def main(argv: list[str] | None = None) -> None:
     sp = add("init", cmd_init); sp.add_argument("--title", required=True)
     add("import", cmd_import).add_argument("script")
     add("validate", cmd_validate, ep=True)
-    add("workflow", cmd_workflow).add_argument("name", nargs="?")
+    sp = add("workflow", cmd_workflow); sp.add_argument("name", nargs="?")
+    sp.add_argument("--account"); sp.add_argument("--credits", type=int)
+    sp = add("run", cmd_run, ep=True); sp.add_argument("--from", dest="src")
+    sp = add("approve", cmd_approve, ep_required=True); sp.add_argument("--final", action="store_true")
+    sp = add("review", cmd_review, ep_required=True)
+    sp.add_argument("shot", nargs="?"); sp.add_argument("verdict", nargs="?", choices=["pass", "fail"])
+    sp.add_argument("--note", default="")
     add("providers", cmd_providers)
     sp = add("fit", cmd_fit, ep_required=True); sp.add_argument("--apply", action="store_true")
     add("board", cmd_board, ep=True)

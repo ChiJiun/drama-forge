@@ -17,6 +17,6 @@ prompts.py 會自動把「景別、運鏡、場景描述、角色固定描述段
 - 寫環境音與音效，不寫台詞：rain, fridge hum, door chime distorted, heartbeat。
 
 ## 台詞
-- 預設 `mode: "vo"`（TTS 配音，畫面上沒人開口）。
-- 必須看到嘴動的鏡頭才用 `mode: "native"`，並準備多試幾次。
+- `import` 會照劇本的「對白聲音」填好 `mode`，潤飾時不要改：`native` 是影片模型直接講，看得到嘴動；`vo` 是另外配音，畫面上沒人開口。
+- 直接寫分鏡檔、沒有劇本設定時用 `vo`。
 - 手寫字、守則、手機訊息用 `mode: "caption"`。

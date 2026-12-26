@@ -5,7 +5,7 @@
 | 關卡 | 誰做 | 看什麼 | 狀態 |
 |---|---|---|---|
 | 1 機器 | `gen` 內建的 `review_take` | 片長、比例、黑畫面、跳切、定格、黑邊 | 已有 |
-| 2 影格 | 能看圖的 agent（Claude Code 或 Antigravity） | 假字、臉、手、服裝、辨識特徵、多出的人、品牌 | 照本檔手動做 |
+| 2 影格 | 能看圖的 agent（Claude Code 或 Antigravity） | 假字、臉、手、服裝、辨識特徵、多出的人、品牌 | `review` 指令會做好對照圖並記錄結果 |
 | 3 影音 | 能同時看影片和聽聲音的模型 | 台詞、口型、口音、動作連貫、雜音 | 照本檔手動做 |
 
 ## 第 3 關用哪個工具
@@ -20,9 +20,9 @@
 
 ## 第 2 關：抽影格
 
-1. 每個 take 抽開頭、中間、結尾，加上每句台詞開始的那一格。有畫面文字的鏡頭每秒 1 格。
-2. 和定裝圖、場景圖並排看，再把有文字的區域放大看。
-3. 照 `skills/review-checklist.md` 逐項判斷。
+1. 跑 `python -m dramaforge review PROJECT -e N`：每個選好的版本一張圖，影格在上，定裝圖和場景圖在下，存在 `log/reviews/`。
+2. 逐張看，再把有文字的區域放大看。
+3. 照 `review-checklist.md` 逐項判斷。
 
 ## 第 3 關：給審片模型的指示（原文貼上，連同影片）
 
@@ -57,9 +57,9 @@
 | 動作怪 | 拆成兩鏡，或把動作寫得更單純 |
 | `unsure` | 交給使用者看，不算通過 |
 
-- 重生用 `dramaforge gen PROJECT -e N --shots SYY --force`。每次只改一個原因，才知道有沒有效。
+- 不過就 `review PROJECT -e N SYY fail --note "原因"`，再 `run`，會自動重生。每次只改一個原因，才知道有沒有效。
 - 重生次數與點數以劇本第 2 節的授權為上限；到上限仍不過，就停下來，把最好的一版和問題給使用者看。
-- 每次結果存成 `log/reviews/<take>.json`，隨過程檔一起封存。
+- 影格的結果由 `review` 存成 `log/reviews/<take>.json`。第 3 關的 JSON 另存成 `log/reviews/<take>_av.json`，隨過程檔一起封存。
 
 ## 整集成片
 

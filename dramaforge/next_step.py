@@ -16,20 +16,22 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
-from .flow_batch import _parse_video_card, load_cards, needs_names, todo
+from .flow_batch import _parse_video_card, current_tool, load_cards, needs_names, todo
 from .generate import committed_cost, open_job
 from .ledger import Ledger
 from .lint import lint_episode
 from .project import Project
 from .providers.base import env
+from .providers.flow_handoff import HANDOFF
 from .providers.fal_seedance import job_blocked, job_stuck
+from .review import approved, failed_looks, not_looked_at, outdated_cards, refused_cards
 from .router import choose
 from .schema import SchemaError, Shot, validate_episode
 
 
 @dataclass
 class Step:
-    kind: str  # "run" (a dramaforge command) | "browser" (Flow cards) | "human" (needs the user)
+    kind: str  # "run" (a dramaforge command) | "browser" (Flow / Gemini app cards) | "review" (look at frames) | "human"
     what: str
     command: str = ""
 
@@ -46,16 +48,32 @@ def _card_shot(project: Project, card: dict) -> tuple[int, Shot | None]:
 
 
 def _flow_wanted(project: Project, card: dict) -> bool:
-    """False for cards left over from before the project (or that shot) moved off Flow."""
+    """False for cards left over from before the project (or that shot) moved to another tool."""
     if card["type"] == "image":
-        return "flow" in project.config.image_providers
+        return card["provider"] == next((n for n in project.config.image_providers if n in HANDOFF), None)
     if card["type"] == "upscale":
         return True
     try:
         n, shot = _card_shot(project, card)
-        return shot is not None and choose(project, n, shot, project.config.draft_resolution).provider == "flow"
+        return shot is not None and choose(project, n, shot, project.config.draft_resolution).provider == card["provider"]
     except SchemaError:  # broken shot list: `validate` reports it, don't hide the card
         return True
+
+
+def cards_to_move(project: Project) -> dict[int, list[str]]:
+    """{episode: shots} whose open cards were written for another hand-off app than the one in use."""
+    out: dict[int, list[str]] = {}
+    for c in todo(load_cards(project)):
+        if c["type"] != "video":
+            continue
+        try:
+            n, shot = _card_shot(project, c)
+        except SchemaError:
+            continue
+        if shot is not None and shot.id not in out.get(n, []) and not _flow_wanted(project, c) \
+                and choose(project, n, shot, project.config.draft_resolution).provider in HANDOFF:
+            out.setdefault(n, []).append(shot.id)
+    return out
 
 
 def _inbox_steps(project: Project, clips: list[dict]) -> list[Step]:
@@ -125,7 +143,7 @@ def _gen_step(project: Project, n: int, shots: list) -> Step:
     if not doable:
         why = next(iter(held.values()))
         same = [s.id for s in shots if held[s.id] == why]
-        return Step("human", f"ep{n:02d}: {why}. Or switch: `dramaforge workflow {P} flow|seedance`",
+        return Step("human", f"ep{n:02d}: {why}. Or switch: `dramaforge workflow {P} flow|gemini-app|seedance`",
                     f"dramaforge gen {P} -e {n} --shots {','.join(same)}")
     command = f"dramaforge gen {P} -e {n}" + (" --shots " + ",".join(s.id for s in doable) if held else "")
     what = f"ep{n:02d}: generate {len(doable)} shots ({', '.join(s.id for s in doable[:6])}{'…' if len(doable) > 6 else ''})"
@@ -165,15 +183,20 @@ def next_steps(project: Project, episode: int | None = None) -> list[Step]:
     if steps:
         return steps
 
-    # 1) Flow cards waiting to be generated
+    # 1) cards waiting to be made in the browser (`workflow` moves them itself; this is for a hand-edited project.json)
+    for n, ids in sorted(cards_to_move(project).items()):
+        return [Step("run", f"ep{n:02d}: rewrite {len(ids)} open cards for {project.config.video_providers[0]}",
+                     f"dramaforge gen {P} -e {n} --shots {','.join(ids)} --force")]
     if work:
         credits = sum((c["settings"].get("credits") or 0) for c in work)
-        steps.append(Step("browser", f"generate {len(work)} Flow cards (~{credits:.0f} credits) from "
+        steps.append(Step("browser", f"generate {len(work)} cards in {HANDOFF[current_tool(project)].tool}"
+                          + (f", account {project.config.account}" if project.config.account else "")
+                          + (f" (~{credits:.0f} credits)" if credits else "") + ", from "
                           "handoff/BATCH.md following handoff/AGENT_PROMPT.md, download each result"
-                          + (" and rename it to its card name" if needs_names(cards) else ""),
+                          + (" and rename it to its card name" if needs_names(project, cards) else ""),
                           f"dramaforge flow {P}"))
-        steps.append(Step("run", "match the downloads to the cards",
-                          f"dramaforge flow {P} ingest --from <download folder>"))
+        steps.append(Step("run", "match the downloads to the cards and go on",
+                          f"dramaforge run {P} --from <download folder>"))
         return steps
 
     # 2) reference sheets
@@ -205,8 +228,40 @@ def next_steps(project: Project, episode: int | None = None) -> list[Step]:
             steps.append(Step("run", f"ep{n:02d}: lengthen shots so lines fit", f"dramaforge fit {P} -e {n} --apply"))
             return steps
         pending = [s for s in ep.shots if not s.selected_take]
+        if pending and project.config.confirm_storyboard and not approved(project, n, "storyboard"):
+            board = project.p("out", f"ep{n:02d}_board.html")
+            if not board.exists() or board.stat().st_mtime < project.episode_path(n).stat().st_mtime:
+                steps.append(Step("run", f"ep{n:02d}: make the storyboard page", f"dramaforge board {P} -e {n}"))
+            else:
+                steps.append(Step("human", f"ep{n:02d}: show the user {board} (characters, locations, every shot); "
+                                  "clips are generated only after they agree, then run",
+                                  f"dramaforge approve {P} -e {n}"))
+            return steps
+        same = refused_cards(project, ep)
+        if same:
+            steps.append(Step("human", f"ep{n:02d}: text cards {', '.join(same)} failed the look and would come out the same; "
+                              "change the line breaks (／) or the style in the shot's `notes`, or set your own picture as "
+                              "`first_frame`. The words themselves belong to the user. Then run", f"dramaforge run {P}"))
+            return steps
+        tired = [s.id for s in pending if failed_looks(project, n, s) > max(0, project.config.auto_retry)]
+        if tired:
+            steps.append(Step("human", f"ep{n:02d}: {', '.join(tired)} failed the look {project.config.auto_retry + 1} "
+                              "times or more; stop regenerating, show the user the best take and change the shot "
+                              "(or `select` a take, or raise auto_retry), then run",
+                              f"dramaforge gen {P} -e {n} --shots {','.join(tired)}"))
+            return steps
         if pending:
             steps.append(_gen_step(project, n, pending))
+            return steps
+        old = outdated_cards(project, ep)
+        if old:
+            steps.append(Step("run", f"ep{n:02d}: typeset {len(old)} changed text cards again ({', '.join(old)})",
+                              f"dramaforge gen {P} -e {n} --shots {','.join(old)} --force"))
+            return steps
+        if project.config.visual_review and (look := not_looked_at(project, ep)):
+            steps.append(Step("review", f"ep{n:02d}: look at the frames of {len(look)} picked takes ({', '.join(look[:6])}"
+                              f"{'…' if len(look) > 6 else ''}) and record pass or fail for each",
+                              f"dramaforge review {P} -e {n}"))
             return steps
         if project.config.flow_upscale:
             need = []
@@ -226,5 +281,9 @@ def next_steps(project: Project, episode: int | None = None) -> list[Step]:
         if not out.exists() or out.stat().st_mtime < newest:
             steps.append(Step("run", f"ep{n:02d}: assemble, subtitle and check the episode",
                               f"dramaforge build {P} -e {n}"))
+            return steps
+        if project.config.confirm_final and not approved(project, n, "final"):
+            steps.append(Step("human", f"ep{n:02d}: the user watches {out} from start to end with sound (lines, accent, "
+                              "subtitles); if it is fine, run", f"dramaforge approve {P} -e {n} --final"))
             return steps
     return steps

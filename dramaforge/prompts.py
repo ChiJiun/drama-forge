@@ -48,7 +48,8 @@ def build_prompt(project: Project, shot: Shot) -> str:
     parts.append(f"Style: {b.style}")
     if b.negative:
         parts.append(f"Avoid: {b.negative}")
-    return " ".join(p.strip() for p in parts if p.strip())
+    ends = tuple('.!?。！？"')
+    return " ".join(p if p.endswith(ends) else p + "." for x in parts if (p := x.strip()))
 
 
 def build_request(project: Project, episode: int, shot: Shot, resolution: str) -> VideoRequest:
@@ -66,7 +67,7 @@ def build_request(project: Project, episode: int, shot: Shot, resolution: str) -
     return VideoRequest(
         episode=episode,
         shot_id=shot.id,
-        prompt=build_prompt(project, shot),
+        prompt=shot.notes if shot.kind == "still" else build_prompt(project, shot),
         seconds=gen,
         aspect_ratio="9:16",
         resolution=resolution,

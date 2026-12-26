@@ -28,9 +28,9 @@
 ## 繁體中文字
 
 - 影片模型不負責寫字。人物鏡頭不拍到紙的正面，招牌、海報、包裝只留色塊。
-- 觀眾要讀懂的字用真正的字型排版，做成獨立鏡頭。
+- 觀眾要讀懂的字用真正的字型排版，做成獨立鏡頭（`textcard` 自動產生，不花錢）。
 - 字幕由 ffmpeg 用字型燒進畫面，不會有假字；仍要檢查錯字和斷行。
-- **字型也要有合法授權（規則第十四點）。** 使用 Noto Sans TC／Noto Serif TC（SIL OFL），不用 Windows 內建的微軟正黑體或標楷體。
+- **字型也要有合法授權（規則第十四點）。** 使用 Noto Sans TC／Noto Serif TC 和手寫的芫荽 Iansui（都是 SIL OFL；芫荽附在 `dramaforge/fonts/`），不用 Windows 內建的微軟正黑體或標楷體。
 - 排版鏡頭不是影片模型生成的，數量要少，並寫進申報表。比賽要求畫面以生成式 AI 製作為主。
 
 ### 背景裡要有正確的字時
@@ -66,7 +66,7 @@
 
 | 專案 | 授權 | 用途 | 判斷 |
 |---|---|---|---|
-| [zenstory-ai/drama-skills](https://github.com/zenstory-ai/drama-skills) | MIT | 寫劇本、分鏡、提示詞、剪輯、審查的 12 個 skill，支援 Claude Code 與 Antigravity | 已把編劇與審查兩個改寫成繁體，並對應我們的範本，放在 `.claude/skills/`。其餘 10 個沒裝，和我們現有的流程重疊 |
+| [zenstory-ai/drama-skills](https://github.com/zenstory-ai/drama-skills) | MIT | 寫劇本、分鏡、提示詞、剪輯、審查的 12 個 skill，支援 Claude Code 與 Antigravity | 已把編劇、審查、分鏡、美術（assets、image-prompts）、生成（produce、video-prompts）、剪輯與總控改寫成 7 個繁體 skill，放在 `.claude/skills/`；小說改編用的兩個沒收 |
 | [alchaincyf/seedance-skill](https://github.com/alchaincyf/seedance-skill) | MIT | 用簡單 3D 白模控制 Seedance 的運鏡與站位 | 有運鏡失敗的鏡頭再試 |
 | [HBAI-Ltd/Toonflow-app](https://github.com/HBAI-Ltd/Toonflow-app) | MIT | 完整的短劇製作平台 | 要整套換過去，截止前不換 |
 | [ArcReel/ArcReel](https://github.com/ArcReel/ArcReel) | AGPL-3.0 | 小說或劇本到影片與剪映草稿 | 不複製程式碼：AGPL 會要求我們的程式也照同樣條款公開 |

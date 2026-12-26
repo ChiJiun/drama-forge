@@ -38,7 +38,7 @@ class ScriptImportTest(unittest.TestCase):
         self.assertEqual((s3.size, s3.lines[0].speaker, s3.lines[0].mode, s3.lines[0].text),
                          ("MS", "c02", "native", "阿哲，今年辛苦了，年終。"))
         self.assertEqual((s7.kind, s7.size), ("still", "INSERT"))
-        self.assertIn("春節排班表，初一到初七：阿哲", s7.notes)
+        self.assertIn("春節排班表／初一：阿哲", s7.notes)
         self.assertIn("S07、S13", out.getvalue())
 
     def test_mistakes_are_named(self):

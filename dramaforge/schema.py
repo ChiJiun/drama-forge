@@ -13,6 +13,7 @@ Validation is hand-written (stdlib only) so the prototype runs without installs.
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
@@ -61,9 +62,14 @@ class ProjectConfig:
     takes_per_shot: int = 1
     auto_retry: int = 1  # extra generations when a take fails the automatic review
     expected_retries: float = 1.0  # extra generations per shot assumed by `plan` (re-rolls for quality)
+    account: str = ""  # label of the Flow / Gemini app account in use, e.g. "帳號A"; not a login
     flow_credits_available: int | None = None  # credits you can spend before the deadline
     flow_upscale: str | None = "1080p"  # free Flow upscale for picked takes (<=10 s); None = ffmpeg only
     budget_usd: float | None = None
+    # Stops of `next` on the way to the finished episode (`import` turns them on)
+    confirm_storyboard: bool = False  # the user looks at the board before clips are generated
+    visual_review: bool = False  # someone looks at frames of every picked take before `build`
+    confirm_final: bool = False  # the user watches and listens to the finished episode
     # USD per second (video) / per image / per 1k chars (tts); used for cost estimates
     prices: dict[str, float] = field(default_factory=dict)
 
@@ -247,6 +253,8 @@ def validate_episode(ep: Episode, bible: Bible, spec: OutputSpec) -> list[str]:
             problems.append(f"{where}: frames2v needs first_frame and last_frame")
         if s.kind == "i2v" and not s.first_frame:
             problems.append(f"{where}: i2v needs first_frame")
+        if s.kind == "still" and not (s.first_frame or re.search(r"^TEXT \S+ \[[^\]]*\] *\S", s.notes, re.M)):
+            problems.append(f"{where}: still needs `TEXT T1 [載體/樣式] 內容` in notes, or a first_frame")
         for ln in s.lines:
             if ln.mode not in {"vo", "native", "caption"}:
                 problems.append(f"{where}: line mode {ln.mode!r}")

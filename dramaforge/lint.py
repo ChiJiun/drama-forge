@@ -12,7 +12,7 @@ OMNI_MAX_CHARS, OMNI_MAX_PER_CHAR = 2, 3
 def lint_episode(project: Project, ep: Episode) -> list[str]:
     warn: list[str] = []
     b = project.bible
-    omni_like = any(p in {"gemini-omni", "flow"} for p in project.config.video_providers)
+    omni_like = any(p in {"gemini-omni", "flow", "gemini-app"} for p in project.config.video_providers)
     for c in b.characters:
         for r in c.ref_images:
             if not project.resolve(r).exists():

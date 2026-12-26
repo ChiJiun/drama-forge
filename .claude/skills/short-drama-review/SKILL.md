@@ -14,9 +14,9 @@ license: MIT
 
 | 對象 | 檔案 | 先跑的檢查 |
 |---|---|---|
-| 劇本 | `templates/script-writer.md` 格式的稿 | 無 |
+| 劇本 | 編劇的原稿，任何格式都可以 | 無 |
 | 分鏡 | `templates/script-template.md` 格式的稿，或 `episodes/epNN.shots.json` | `python -m dramaforge import 新資料夾 分鏡.md`，再跑 `python -m dramaforge validate 新資料夾 -e N` |
-| 片段 | `takes/epNN/SNN/` | 照 `skills/video-review.md` 的三關 |
+| 片段 | `takes/epNN/SNN/` | `python -m dramaforge review 專案 -e N`，再照下面「審片段」 |
 | 成片 | `out/epNN_final.mp4` | `python -m dramaforge check 影片` |
 
 ## 劇本
@@ -26,7 +26,7 @@ license: MIT
 - **開頭與結尾**：單獨讀前 3 秒和最後一場，有沒有鉤子和懸念？第一集看不看得懂主角的處境？
 - **前後一致**：道具在誰手上、誰知道什麼、受過的傷和付過的代價，有沒有憑空改變？
 - **笑點和伏筆**：鋪陳有沒有被刪掉？有沒有被台詞直接說破？
-- **台詞長度**：每集約 80–220 字，只算冒號後的台詞和標點。超過列「重要」。
+- **台詞長度**：每集約 80–220 字，只算冒號後的台詞和標點。超過列「重要」；太少列「備註」，靠畫面撐得起來就沒問題。
 - **比賽規則**：真實品牌、真實政治人物、超過 13+ 的內容、網址或帳號。
 
 沒有對手戲、沒有反轉、節奏較慢都不是錯。懸疑留白和日常戲只要有推進就算合格。
@@ -49,6 +49,20 @@ license: MIT
 | 重要 | 看得懂但會影響理解或生成，例如一鏡塞了兩個以上的動作、精細手部動作、少了反應鏡頭 |
 | 建議 | 改了會更好，不改也成立 |
 | 備註 | 個人喜好 |
+
+## 審片段
+
+1. `python -m dramaforge review 專案 -e N` 會替每個還沒看過的版本做一張圖：上排是開頭、中間、結尾和每句台詞開口的影格，下排是要比對的定裝圖和場景圖。同時印出這一鏡預期的動作、人物和文字。
+2. 逐張打開看，照 [references/review-checklist.md](references/review-checklist.md) 檢查。有字的地方放大看。
+3. 逐鏡記錄，不能沒看就記 pass：
+
+```bash
+python -m dramaforge review 專案 -e N S03 pass
+python -m dramaforge review 專案 -e N S05 fail --note "櫃檯海報有假字"
+```
+
+`fail` 會取消選用這一版，下次 `run` 自動重生。只有「必須重生」和使用者不願保留的「建議重生」才記 `fail`；其他記 `pass`，並用 `--note` 寫下問題。
+影格看不出動作流暢度和聲音。要檢查台詞、口型時，照 [references/video-review.md](references/video-review.md) 的第 3 關；沒做就寫「聲音未檢查」。
 
 ## 片段和成片：怎麼處理
 

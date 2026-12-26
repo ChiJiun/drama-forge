@@ -43,6 +43,19 @@ dramaforge gen PROJECT -e 1        # 自動收件 → takes/ep01/S03/t01.mp4、�
 - 確認可見浮水印設定是關的（個人帳號才有這個設定）。
 - 不刪 Flow 專案裡的歷史紀錄，那是「AI 生成」的平台端證據。
 
+## 換帳號與 Gemini App
+
+做好的片段、定裝圖、prompt 都在本機專案裡，不在 Flow，所以換帳號不用從 Flow 搬東西。
+
+- **換 Flow 帳號**：`dramaforge workflow PROJECT --account 帳號B --credits 1000`。沒做完的卡改標新帳號，素材整理到 `handoff/pack/`，在新帳號開專案後先整包上傳。
+- **改用 Gemini App**：`dramaforge workflow PROJECT gemini-app`。沒做完的卡會改寫成 Gemini App 的格式。
+- **同時登入兩個帳號**：用兩個 Chrome 個人資料，各自登入一個 Google 帳號。登入由使用者做，agent 只用開好的那個視窗。
+- 點數跟著帳號走。卡片和 ledger 都會記下是哪個帳號做的；免費升級 1080p 要回到原帳號。
+- 不要註冊新帳號來拿免費點數。
+
+Gemini App 的限制（[說明頁](https://support.google.com/gemini/answer/16126339)，2026-12 讀）：最多 5 張參考圖；一般方案每支 3–10 秒，Ultra 到 15 秒；
+預設橫式，上傳圖片時跟著圖片比例，所以卡片會要求確認 9:16。說明頁沒寫解析度、每日上限和有沒有可見浮水印，**也還沒實際做過**，第一支要先檢查。
+
 ## 路線 A 需要什麼
 
 - 一把 Gemini API 金鑰（Google AI Studio 建立，需開啟付費），放在環境變數 `GEMINI_API_KEY`。

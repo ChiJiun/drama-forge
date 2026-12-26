@@ -1,7 +1,7 @@
 """Turn a filled-in templates/script-template.md into project.json, bible.json and episodes.
 
 Only the layout is read here (headings, "- label：value" lines, tables). Wording is kept as the
-writer wrote it; an agent may polish `action` afterwards (skills/shot-prompts.md).
+writer wrote it; an agent may polish `action` afterwards (short-drama-storyboard skill).
 Anything missing or over a limit is reported with its place, and nothing is written.
 """
 from __future__ import annotations
@@ -11,9 +11,11 @@ from pathlib import Path
 
 from .audio import READ_RATE
 from .project import Project
+from .providers.base import ProviderError
+from .providers.textcard import layout, parse_note
 from .schema import Bible, Episode, ProjectConfig, SchemaError, to_json, validate_episode
 
-WORKFLOWS = {"A": "flow", "B": "seedance-fal", "C": "gemini-omni"}
+WORKFLOWS = {"A": "flow", "B": "seedance-fal", "C": "gemini-omni", "D": "gemini-app"}
 # longest names first: 大特寫 contains 特寫
 SIZES = [("物件特寫", "INSERT"), ("大特寫", "ECU"), ("大遠景", "ELS"), ("中遠景", "MLS"), ("特寫", "CU"),
          ("近景", "MCU"), ("中景", "MS"), ("全景", "LS"), ("遠景", "LS"), ("過肩", "OTS"), ("主觀", "POV")]
@@ -87,8 +89,10 @@ def parse_script(text: str) -> tuple[ProjectConfig, Bible, list[Episode], list[s
     title = need(work, "劇名", "作品設定")
     letter = (rules.get("影片生成方式") or "A")[0].upper()
     if letter not in WORKFLOWS:
-        bad.append(f"事先授權：影片生成方式要填 A、B 或 C，現在是「{letter}」")
+        bad.append(f"事先授權：影片生成方式要填 A、B、C 或 D，現在是「{letter}」")
     config = ProjectConfig(title=title, video_providers=[WORKFLOWS.get(letter, "flow")])
+    if letter == "D":
+        config.image_providers = ["gemini-app"]
     config.budget_usd = _number(rules.get("花費上限", ""))
     credits = _number(rules.get("Flow 點數上限", ""))
     config.flow_credits_available = int(credits) if credits is not None else None
@@ -97,6 +101,8 @@ def parse_script(text: str) -> tuple[ProjectConfig, Bible, list[Episode], list[s
         config.auto_retry = int(retries)
     if letter in "BC" and config.budget_usd is None:
         bad.append("事先授權：選 B 或 C 時一定要填「花費上限」")
+    config.visual_review = config.confirm_final = True
+    config.confirm_storyboard = not rules.get("生成前確認", "").upper().startswith("B")
     dubbed = rules.get("對白聲音", "").upper().startswith("B")
     if rules.get("音樂", "") not in NONE:
         notes.append("音樂要手動放進專案，並在分鏡檔填 bgm")
@@ -150,7 +156,13 @@ def parse_script(text: str) -> tuple[ProjectConfig, Bible, list[Episode], list[s
         bad += [f"{where}：{p}" for p in validate_episode(ep, bible, config.spec) if "unknown" not in p]
         if any(s.kind == "still" for s in ep.shots):
             notes.append(f"{where}：文字鏡頭 {'、'.join(s.id for s in ep.shots if s.kind == 'still')} "
-                         "不送影片模型，要用排版圖製作")
+                         "用真字型排版，不送影片模型")
+            for s in ep.shots:
+                if s.kind == "still":
+                    try:
+                        layout(*(parse_note(s.notes) or ("", "", ["？"])))
+                    except ProviderError as e:
+                        bad.append(f"{where} {s.id}：文字太多，一張放不下，請拆成兩鏡（{e}）")
         if any(ln.mode == "vo" for s in ep.shots for ln in s.lines):
             notes.append(f"{where}：有配音台詞，要先在 bible.json 與 project.json 設定配音服務")
         episodes.append(ep)

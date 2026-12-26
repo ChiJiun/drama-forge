@@ -57,15 +57,18 @@ class Project:
         path = Path(rel)
         return path if path.is_absolute() else self.root / path
 
-    def use_workflow(self, family: list[str]) -> str:
+    def use_workflow(self, family: list[str], **settings) -> str:
         """Put a provider of `family` first in video_providers, preferring the version already
-        listed. Only that key of project.json changes."""
+        listed. Only that key and `settings` change in project.json."""
         names = self.config.video_providers
         pick = next((n for n in names if n in family), family[0])
         self.config.video_providers = [pick] + [n for n in names if n != pick]
         path = self.p("project.json")
         data = load_json(path)
         data["video_providers"] = self.config.video_providers
+        for k, v in settings.items():
+            setattr(self.config, k, v)
+            data[k] = v
         path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         return pick
 

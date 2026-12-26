@@ -5,7 +5,7 @@
 模仿 [Flova](https://flova.ai/docs/en/How_Flova_Works) 的 agent 式 AI 短劇製作流程，
 為「金魚AI短劇大獎賽」的直式短劇（9:16、1080×1920、24 fps、燒錄繁中字幕、每集 81–99 秒）設計。
 
-**劇本 → 分鏡 JSON → 角色／場景參考庫 → 逐鏡頭生成（自動挑供應商、失敗換下一家）→ 審片選版 → TTS 配音與字幕 → ffmpeg 組片 → 規格檢查 → 過程檔封存**
+**劇本 → 分鏡 JSON → 角色／場景參考庫 → 逐鏡頭生成 → 審片選版 → TTS 配音與字幕 → ffmpeg 組片 → 規格檢查 → 過程檔封存**
 
 - 純 Python 標準函式庫 + ffmpeg，沒有金鑰也能用離線 mock 跑完整集。
 - 供應商是可替換的 adapter：Gemini Omni Flash 1.2（Gemini API）、Seedance 2.0／2.5／2.6（fal.ai）、
@@ -38,66 +38,85 @@
 ## 整體流程與分工
 
 ```text
-編劇                          製作（你＋agent）
-想法 ─問答→ 劇本 ─審劇本→ 分鏡表 ─import→ 定裝圖、場景圖 ─確認→ 逐鏡生成 ─審片→ 剪輯、字幕 → 規格檢查 → 封存
+編劇：想法 → 劇本
+製作：劇本 →（agent）審稿、拆分鏡、定裝圖 →【你看分鏡】→（agent）生成、審片、剪輯 →【你看成片】→ 交件
 ```
 
-| 步驟 | 誰做 | 用什麼 | 得到什麼 |
+你只需要做三件事：**交劇本、看一次分鏡、看一次成片**。用 Flow 或 Gemini App 時，還要先在瀏覽器登入。
+
+| 步驟 | 誰做 | Skill | 得到什麼 |
 |---|---|---|---|
-| 1. 寫劇本 | 編劇 | [script-writer.md](templates/script-writer.md)，搭配 [writer-claude-prompt.md](templates/writer-claude-prompt.md) 或 `short-drama-write` | 故事、角色、每場要拍到的畫面和台詞 |
-| 2. 審劇本 | agent，最好另開對話 | `short-drama-review` | 劇情漏洞、拍不出來的句子、違規內容 |
-| 3. 拆分鏡 | agent | [script-template.md](templates/script-template.md)，寫法照 [script-example.md](templates/script-example.md) | 每鏡秒數、鏡位、動作、台詞 |
-| 4. 建立專案 | agent | `import` | 專案資料夾；秒數或台詞超過會列出是哪一鏡 |
-| 5. 確認 | 編劇＋製作 | `refs`、`board` | 定裝圖、場景圖和分鏡頁。**這一步確認後才生成影片** |
-| 6. 生成 | agent | `gen`，Flow、Seedance 或 Gemini 擇一 | 每鏡一個以上的版本，自動擋掉黑畫面、跳切、太短 |
-| 7. 審片 | agent＋人 | [video-review.md](skills/video-review.md) | 假字、臉、服裝、台詞、口型的問題和要重生的鏡頭 |
-| 8. 剪輯 | agent | `build` | 1080×1920、24 fps、燒錄字幕的成片，並檢查規格 |
-| 9. 封存 | agent | `ledger`、`archive` | 比賽可能會要的提示詞與過程檔 |
+| 1. 寫劇本 | 編劇 | `short-drama-write` | 故事、角色、每場要拍到的畫面和台詞 |
+| 2. 審劇本 | agent | `short-drama-review` | 劇情漏洞、拍不出來的句子、違規內容 |
+| 3. 拆分鏡 | agent | `short-drama-storyboard` | 每鏡秒數、鏡位、動作、台詞；任何格式的劇本都收 |
+| 4. 定裝圖、場景圖 | agent | `short-drama-art` | 角色和場景的標準長相，沒有假字 |
+| 5. 看分鏡 | **你** | | 一頁看完角色、場景和每一鏡。**同意後才開始生成影片** |
+| 6. 生成 | agent | `short-drama-produce` | 每鏡至少一個版本，自動擋掉黑畫面、跳切、太短 |
+| 7. 審片 | agent | `short-drama-review` | 影格和定裝圖並排比對，不合格就退回重生 |
+| 8. 剪輯 | agent | `short-drama-edit` | 1080×1920、24 fps、燒錄字幕的成片，並檢查規格 |
+| 9. 看成片 | **你** | | 台詞、口音和字幕由人聽過看過才算完成 |
 
 ## 怎麼開始
 
 **編劇**：見最上面的「[編劇看這裡](#編劇看這裡)」。
 
-**製作**：在這個資料夾開 Claude Code，把劇本給它，例如：
+**製作**：在這個資料夾開 Claude Code，把劇本貼上或附上，說：
 
-> 用 short-drama-review 審這份劇本，沒有必修問題就轉成 script-template.md 的分鏡表給我看。
+> 這是劇本，幫我做成影片。
 
-確認分鏡後：
+`short-drama` 會接手整個流程。背後是同一個指令一直往下跑，也可以自己執行：
 
 ```bash
-python -m dramaforge import myshow 分鏡.md   # 建立專案；資料夾裡已有專案時不會覆蓋
-python -m dramaforge next myshow             # 告訴你下一步做什麼，做完一步再跑一次
+python -m dramaforge import myshow 分鏡.md            # 建立專案；資料夾裡已有專案時不會覆蓋
+python -m dramaforge run myshow                       # 自動做到需要人的地方才停，並說明下一步
+python -m dramaforge run myshow --from ~/Downloads    # 先收下載好的影片，再往下做
 ```
 
 想先看成果格式，可以直接匯入範例：`python -m dramaforge import tryit templates/script-example.md`（19 鏡、86 秒）。
 
+## 換帳號、換工具
+
+點數用完或想換工具時，一個指令切換，再 `run` 繼續：
+
+```bash
+python -m dramaforge workflow myshow --account 帳號B --credits 1000   # 換另一個 Flow 帳號
+python -m dramaforge workflow myshow gemini-app                      # 改用 Gemini App
+python -m dramaforge workflow myshow seedance                        # 改用 Seedance（按秒收費，要 FAL_KEY）
+```
+
+- 做好的影片都在你的電腦，不用搬也不用重做。
+- 沒做完的工作卡會自動改成新工具的格式。
+- 角色圖、場景圖和固定描述會整理到 `handoff/pack/`，新帳號把這個資料夾上傳就能接著做。
+- 每支影片是哪個工具、哪個帳號做的都有紀錄，交過程檔時找得到。
+- 切換前先用 `run --from` 收完已下載的影片。同一集盡量用同一個工具，臉和色調比較一致。
+
+`--account` 只是好認的名稱，不要填信箱或密碼；登入由你自己做。要同時登入兩個 Google 帳號，可以用兩個 Chrome 個人資料。
+
 ## Skill
 
-在這個資料夾開 Claude Code 會自動載入 `.claude/skills/`，用講的或輸入 `/short-drama-write` 都可以。
+在這個資料夾開 Claude Code 會自動載入，用講的就會觸發，也可以輸入 `/short-drama`。
 
-| Skill | 什麼時候用 | 效果 |
+| Skill | 對它說 | 效果 |
 |---|---|---|
-| [short-drama-write](.claude/skills/short-drama-write/SKILL.md) | 寫劇本、改對白、整理原稿 | 把模糊的想法問成看得到的畫面，並符合比賽的長度與內容限制 |
-| [short-drama-review](.claude/skills/short-drama-review/SKILL.md) | 審劇本、分鏡、片段或成片 | 只列問題，並指出該退回哪一步修，不會自己改稿 |
+| [short-drama](.claude/skills/short-drama/SKILL.md) | 「這是劇本，幫我做成影片」「下一步是什麼」 | 總控：帶著整個流程走，需要你決定時才停 |
+| [short-drama-write](.claude/skills/short-drama-write/SKILL.md) | 「把想法寫成劇本」「改對白」 | 用問答把模糊的想法變成看得到的畫面 |
+| [short-drama-storyboard](.claude/skills/short-drama-storyboard/SKILL.md) | 「拆分鏡」「這集太長」 | 劇本變成分鏡表，台詞不改字，秒數符合比賽 |
+| [short-drama-art](.claude/skills/short-drama-art/SKILL.md) | 「做定裝圖」「背景的字是亂碼」 | 角色、場景和畫面文字保持一致 |
+| [short-drama-produce](.claude/skills/short-drama-produce/SKILL.md) | 「開始生成」「換帳號」「這鏡重做」 | 生成、收件、重生、搬移素材 |
+| [short-drama-review](.claude/skills/short-drama-review/SKILL.md) | 「審劇本」「這一鏡可不可以用」 | 只列問題，並指出該退回哪一步修 |
+| [short-drama-edit](.claude/skills/short-drama-edit/SKILL.md) | 「剪成一集」「準備交件」 | 剪輯、字幕、成片檢查和交件清單 |
 
-`skills/` 是製作時 agent 要照著做的文件，不會自動載入，由 `AGENTS.md` 指引使用：
+Antigravity 等其他 agent 不會自動載入，`AGENTS.md` 會指引它們去讀同一份檔案。
 
-| 文件 | 用途 |
-|---|---|
-| [character-sheets.md](skills/character-sheets.md) | 角色定裝圖 |
-| [shot-prompts.md](skills/shot-prompts.md) | 每一鏡的 prompt 寫法 |
-| [review-checklist.md](skills/review-checklist.md) | 逐鏡檢查清單 |
-| [video-review.md](skills/video-review.md) | 機器、影格、影音三關審片 |
-
-兩個短劇 skill 改編自 [zenstory-ai/drama-skills](https://github.com/zenstory-ai/drama-skills)（MIT，授權聲明在各自的 `LICENSE`）。
+改編自 [zenstory-ai/drama-skills](https://github.com/zenstory-ai/drama-skills)（MIT，授權聲明在各 skill 的 `LICENSE`），改成台灣繁體用語、對應本專案的格式和比賽規則。
 
 ## 目前做得到與做不到的
 
-- **做得到**：劇本匯入、分鏡頁、Flow 點數估算、Flow 工作卡與收件、機器審片、字幕、剪輯、規格檢查、過程檔。除了 `archive`，其他都有自動測試，測試用的是離線假影片。
-- **還沒用真金鑰試過**：Seedance 和 Gemini。
-- **還沒自動化**：假字、臉、台詞和口型要照文件看片。
-- **還沒做**：畫面文字的排版鏡頭。匯入時會標記這些鏡頭，但 `gen` 會停在那裡，要先手動做。
-- **中文字**：影片模型常把中文寫錯。看得懂才行的字請做成獨立鏡頭，背景則留白或先排好圖再生成，做法見 [docs/08-contest-strategy.md](docs/08-contest-strategy.md)。
+- **做得到**：劇本匯入、分鏡頁、畫面文字排版、工作卡與素材搬移、機器審片、審片對照圖、字幕、剪輯、規格檢查、過程檔。除了 `archive`，其他都有自動測試，測試用的是離線假影片。
+- **還沒用真的服務試過**：Gemini App 的工作卡、Seedance 和 Gemini 的 API。
+- **一定要人做**：登入 Google、同意分鏡、聽成片的聲音、上傳參賽。
+- **聲音不會自動檢查**：台詞和口音要有人聽，或照 [video-review.md](.claude/skills/short-drama-review/references/video-review.md) 送 Gemini 檢查。
+- **中文字**：影片模型常把中文寫錯，所以要讀懂的字由程式用真字型排成獨立鏡頭，背景則留白。做法見 [short-drama-art](.claude/skills/short-drama-art/SKILL.md)。
 
 ## 完整指令（預設：Google Flow 網頁 + Google AI Pro 額度）
 
@@ -169,7 +188,7 @@ Gemini 與 fal 的 adapter 依官方文件寫成，**還沒用真金鑰驗證**�
 - [docs/07-seedance.md](docs/07-seedance.md)：Seedance 流程：和 Flow 交替、版本與價格
 - [docs/08-contest-strategy.md](docs/08-contest-strategy.md)：依評分標準的製作策略、中文字處理、可借用的開源專案
 - [AGENTS.md](AGENTS.md)：給 Claude Code、Antigravity 等 agent 的工作守則與開發說明
-- [skills/](skills/)、[.claude/skills/](.claude/skills/)：見上面的「Skill」
+- [.claude/skills/](.claude/skills/)：見上面的「Skill」
 - [templates/](templates/)：編劇範本、分鏡範本與填好的範例
 
 ## 專案資料夾
@@ -182,9 +201,9 @@ myshow/
   takes/ep01/S03/       t01.mp4 + t01.json（每一版都留）
   audio/ep01/           TTS
   build/ep01/           正規化片段、subs.ass/srt、vo.wav（可匯入剪映精修）
-  handoff/              Google Flow 工作卡、inbox/
+  handoff/              工作卡、inbox/、pack/（給新帳號的素材包）
   out/                  ep01_final.mp4、過程檔 zip
-  log/ledger.jsonl  log/prompt_log.csv
+  log/ledger.jsonl  log/prompt_log.csv  log/reviews/（審片圖與結果）
 ```
 
 ## 測試

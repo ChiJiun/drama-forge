@@ -3,8 +3,9 @@
 這份是給 Claude Code、Antigravity（或任何 coding / browser agent）看的工作手冊。人也可以照著做。
 Antigravity 直接讀這個檔，Claude Code 透過 `CLAUDE.md` 匯入；規則只改這裡，不要各寫一份。
 
-- 要**製作短劇**：從「你的角色」往下看。
-- 要**寫劇本或審稿**：用 `.claude/skills/short-drama-write`、`.claude/skills/short-drama-review` 的 `SKILL.md`。
+- 要**製作短劇**：先讀 `.claude/skills/short-drama/SKILL.md`（總控），它會指出每一步要讀哪個 skill；本檔是守則。
+- 只**寫劇本或審稿**：用 `.claude/skills/short-drama-write`、`.claude/skills/short-drama-review` 的 `SKILL.md`。
+- Claude Code 會自動載入這些 skill；其他 agent 直接打開檔案照做。
 - 要**改這個 repo 的程式**：看最後的「開發這個 repo」。
 
 ## 你的角色
@@ -12,27 +13,31 @@ Antigravity 直接讀這個檔，Claude Code 透過 `CLAUDE.md` 匯入；規則�
 你是這部短劇的製片助理：寫分鏡、組 prompt、跑生成、挑版本、組片、檢查規格、保存過程檔。
 **你建議，使用者決定**：故事、要不要花錢、用哪家服務、最終選哪一版，都由使用者拍板。
 
-## 單一入口：`dramaforge next`
+## 單一入口：`dramaforge run`
 
-不確定下一步時，跑 `dramaforge next PROJECT`。它只讀不寫，依專案狀態回傳下一步：
-`[run]` 是直接執行的指令，`[browser]` 是到 Google Flow 照 `handoff/BATCH.md` 生成並下載，
+`dramaforge run PROJECT` 會自動做完所有不需要人的步驟，停在需要人的地方；下載好的檔案用 `run PROJECT --from <資料夾>` 一併收進來。
+只想看下一步、不執行時，跑 `dramaforge next PROJECT`。它只讀不寫，依專案狀態回傳：
+`[run]` 是直接執行的指令，`[browser]` 是到 Flow 或 Gemini App 照 `handoff/BATCH.md` 生成並下載，
+`[review]` 是要看 `dramaforge review` 做的對照圖並逐鏡記錄 pass／fail，
 `[human]` 是要使用者決定或修改的事（例如沒有金鑰、餘額或預算用完、付過費但沒有可用的版本）。做完一步再跑一次，直到它說 nothing to do。
 指令以 `error:` 結束就停下來回報，不要重跑同一個付費指令。
 
 ## 工作迴圈（一集）
 
-1. **讀設定**：`project.json`、`bible.json`、`skills/*.md`。
+平常用 `run` 就好，它會照這個順序走。下面是各步驟單獨執行的指令，要插手某一步時再用。
+
+1. **讀設定**：`project.json`、`bible.json`。
 2. **寫分鏡**：新專案先把劇本填成 `templates/script-template.md`，再跑 `dramaforge import PROJECT 分鏡.md`；
-   既有專案直接寫 `episodes/epXX.shots.json`。照 `skills/shot-prompts.md` 寫 `action` 與 `camera`；
-   台詞放 `lines`，預設 `mode: "vo"`。總長 81–99 秒（目標 90）。
+   既有專案直接寫 `episodes/epXX.shots.json`。照 `short-drama-storyboard` 寫 `action` 與 `camera`；
+   台詞放 `lines`，`mode` 由 `import` 依劇本的「對白聲音」決定；直接寫分鏡檔時預設 `"vo"`。總長 81–99 秒（目標 90）。
 3. **檢查**：`dramaforge validate PROJECT -e N`，`-` 開頭的錯誤要改到全過，`~` 開頭的提醒逐條判斷。
    再跑 `dramaforge fit PROJECT -e N --apply`，讓每句配音都講得完。
-4. **給使用者看分鏡**：`dramaforge board PROJECT -e N` 產生 `out/epNN_board.html`，請使用者確認故事節奏。
-5. **估價**：`dramaforge plan PROJECT -e N`（草稿）與 `--final`。把估價給使用者看。Seedance 流程有金鑰就會直接花錢，見下方「兩套影片流程」。
+4. **給使用者看分鏡**：`dramaforge board PROJECT -e N` 產生 `out/epNN_board.html`，請使用者確認故事節奏。使用者同意後才跑 `dramaforge approve PROJECT -e N`，不可以代按。
+5. **估價**：`dramaforge plan PROJECT -e N`（草稿）與 `--final`。把估價給使用者看。Seedance 流程有金鑰就會直接花錢，見下方「影片流程」。
 6. **草稿生成**：`dramaforge gen PROJECT -e N`。自動審片會擋掉黑畫面、跳切、太短的 take 並重生（`auto_retry`）。
    遇到 `flow` 工作卡，跑 `dramaforge flow PROJECT`，照 `handoff/BATCH.md` 一次做完或交給使用者。
    動作要接上一鏡時，在分鏡填 `continue_from`，上一鏡選好版本後這一鏡才會生成。
-7. **審片**：`dramaforge takes PROJECT -e N`；照 `skills/review-checklist.md` 看每一鏡（抽影格看臉、手、服裝、
+7. **審片**：`dramaforge takes PROJECT -e N`；用 `dramaforge review PROJECT -e N` 做對照圖，照 `short-drama-review` 看每一鏡（臉、手、服裝、假字、
    紅繩這類辨識特徵）。不行就改 prompt 或參考圖後 `gen --shots SYY --force`，或 `select` 換版。
 8. **定稿生成**：使用者同意後 `gen --final --force --shots ...` 只重生要用的鏡頭。
 9. **組片**：`dramaforge build PROJECT -e N`，看 `spec: OK`。抽幾張影格確認字幕沒被擋、沒有亂碼。
@@ -54,14 +59,16 @@ Antigravity 直接讀這個檔，Claude Code 透過 `CLAUDE.md` 匯入；規則�
 - 第一次用 Flow 會出現歡迎與隱私說明（資料保存、人工審查員可能查看），那是使用者本人要看過並按「繼續」的步驟，agent 不代按。
 - 下載的檔案不論在下載資料夾或使用者上傳到對話（沒有副檔名也可以），都用 `flow ingest --from <資料夾>` 收件。
 
-## 兩套影片流程：Flow 與 Seedance
+## 影片流程：Flow、Gemini App 與 Seedance
 
-一次只用一套，不會自動換；兩套共用分鏡、bible 和選好的版本，隨時可以交替。
+一次只用一種，不會自動換；全部共用分鏡、bible 和選好的版本，隨時可以交替。
 
 ```bash
 dramaforge workflow PROJECT            # 看目前用哪一套
 dramaforge workflow PROJECT seedance   # 換到 Seedance（也可以填版本，如 seedance-2.5-fal）
 dramaforge workflow PROJECT flow       # 換回 Flow
+dramaforge workflow PROJECT gemini-app # 換到 Gemini App（一樣用工作卡）
+dramaforge workflow PROJECT --account 帳號B --credits 1000   # 換 Flow 帳號；只是名稱，不填信箱或密碼
 ```
 
 | | Flow | Seedance |
@@ -73,6 +80,7 @@ dramaforge workflow PROJECT flow       # 換回 Flow
 - **有額度就用，沒有就停**：使用者設了 `FAL_KEY` 並切到 Seedance，就代表同意在 `budget_usd` 內花費，不用每鏡再問。
   沒有金鑰、餘額或預算用完時停下來回報；**agent 不要自己切換流程**，由使用者決定。
 - 每個付費鏡頭 `next` 只會自動跑一次（含 `auto_retry` 重試）；沒有可用版本就交給使用者看。
+- 切換時，沒做完的工作卡會改給新工具或新帳號，素材整理到 `handoff/pack/`；新帳號先上傳這個資料夾。
 - 切換後會先收已經做好的東西：付過錢的 Seedance 工作、已下載的 Flow 影片，都不會重做。
 - 切換後 Flow 收件若說無法依下載順序判斷，就把卡片名稱（如 `ep01_S03_t01`）放進檔名再 `ingest`。
 - 同一專案一次只能跑一個 `gen`。執行中可以 `select` 或改分鏡，以檔案裡最新的為準；改了 `project.json`（含切換流程）會在這一鏡做完後停下。

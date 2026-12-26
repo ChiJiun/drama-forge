@@ -24,10 +24,11 @@ dramaforge/
   project.py      專案資料夾讀寫
   prompts.py      從 bible + 分鏡組出每鏡 prompt
   router.py       檢查目前流程能不能做這一鏡、估價；不自動換供應商
-  providers/      mock | gemini（Omni Flash / 圖片 / TTS）| fal_seedance（2.0／Fast／2.5／2.6）| elevenlabs | flow_handoff
+  providers/      mock | gemini（Omni Flash / 圖片 / TTS）| fal_seedance（2.0／Fast／2.5／2.6）| elevenlabs | flow_handoff（Flow 與 Gemini App 工作卡）| textcard（畫面文字）
   generate.py     逐鏡生成、收件、自動審片、自動重生、continue_from 抽首影格
   flow_batch.py   Flow 工作卡（handoff/BATCH.md、AGENT_PROMPT.md）、ingest、upscale 卡、點數估算
-  next_step.py    判斷專案目前卡在哪一步，自動決定下一步（next 指令）
+  next_step.py    判斷專案目前卡在哪一步，自動決定下一步（next／run 指令）
+  review.py       審片對照圖、逐鏡 pass／fail、使用者同意分鏡與成片的紀錄
   media.py        ffprobe 摘要、黑畫面／跳切／定格／黑邊偵測
   audio.py        TTS、字幕 .ass/.srt、依配音長度拉長鏡頭（fit）
   assemble.py     正規化（裁 9:16、24fps、黑邊用模糊背景補滿）→ 串接 → 混音 → 燒字幕 → check
@@ -37,8 +38,7 @@ dramaforge/
   poc.py          PoC 報告：角色對照表、鏡頭接續 SSIM、對白音量、節奏、速度與點數、規格
 docs/  01 平台調查 · 02 架構 · 03 Flow 怎麼用 agent 接 · 04 PoC · 05 開發說明（本檔）· 06 比賽規則 · 07 換成 Seedance · 08 依評分標準的製作策略
 examples/  demo（24 鏡 88.5 秒範例）· poc（6 鏡 21.5 秒）
-skills/    prompt 寫法、定裝圖、審片清單
-.claude/skills/ 編劇與審查 skill（改編自 drama-skills，MIT）
+.claude/skills/ 短劇技能包：short-drama（總控）、-write、-storyboard、-art、-produce、-review、-edit（改編自 drama-skills，MIT）
 templates/ 劇本範本 script-template.md、填好的範例 script-example.md、給編劇的 script-writer.md 與 writer-claude-prompt.md
 tests/     python -m unittest discover -s tests -v（Windows 11 + ffmpeg 9.1 全過）
 AGENTS.md  給 agent 的工作守則
@@ -76,7 +76,9 @@ python -m dramaforge archive myshow             # 過程檔 zip
 
 - Windows 11：全套測試通過；含空白與中文的路徑下，`demo` 用 mock 從 refs 跑到 archive 正常。
 - Seedance：獨立流程，用 `workflow` 指令和 Flow 交替；有額度就用、沒有就停。用假的 HTTP 回應測過，**還沒用真的 FAL_KEY 驗證**。
-- 劇本匯入：`import` 會檢查欄位、台詞長度與秒數，有問題就列出來、不寫檔。有畫面文字的鏡頭標成 `still`，目前沒有流程會生成它，`gen` 會停在那一鏡。
+- 劇本匯入：`import` 會檢查欄位、台詞長度與秒數，有問題就列出來、不寫檔。有畫面文字的鏡頭標成 `still`，由 `textcard` 用真字型排版，不送影片模型，不花錢。
+- 一路執行：`run` 會連續執行 `next` 的指令，停在瀏覽器、審片、使用者同意三種關卡。範例劇本用 mock 從 `import` 跑到規格合格的成片。
+- 搬移：`workflow` 可換工具和帳號名稱，未完成的卡會跟著改，素材整理到 `handoff/pack/`。**Gemini App 的卡沒有在真的網頁上做過**；官方說明沒寫有沒有可見浮水印，第一支要先檢查。
 - Gemini Omni：請求欄位已照官方文件與 google-genai 2.31.0 的型別修正，用假的 client 測過，**還沒用真金鑰驗證**。它不像 Seedance 有 `.fal-job`，送出後斷線要到 Google 後台確認有沒有扣款。
 - 影片檔不在 git 裡，換機器時要把專案的 `takes/` 一起複製過去才能 `build`。
 
@@ -99,7 +101,7 @@ Flow 沒有 API，也沒有「存到雲端硬碟」。雲端瀏覽器下載的�
 ### P0：讓本機一條龍跑起來（1 天內）
 1. 本機用一個短專案從 ingest 跑到 build，確認 Windows 路徑、字型、ffmpeg 都 OK。
 2. 寫 `flow watch`：監看下載資料夾，新檔依 Flow 檔名或時間自動對到鏡頭（取代手動 ingest）。
-3. 把 Flow 操作寫成固定 skill（`skills/flow-browser.md`）：開專案、用 Flow 代理一次送多鏡、等完成、下載 720p，減少分頁卡住。
+3. 把 Flow 操作寫成固定 skill（放進 `short-drama-produce`）：開專案、用 Flow 代理一次送多鏡、等完成、下載 720p，減少分頁卡住。
 
 ### P1：聲音（初審平台評分看「角色外型與聲音一致性」）
 4. 決定對白方式：Flow 原生國語 vs TTS 配音。用同一句台詞各做一版比較口音、口型。
@@ -107,9 +109,8 @@ Flow 沒有 API，也沒有「存到雲端硬碟」。雲端瀏覽器下載的�
 6. 加 ASR 檢查（例如 Whisper 本機跑）：自動比對生成的對白和劇本，抓錯字、被切掉的尾音。
 
 ### P2：品質自動化
-- 文字鏡頭：用 Noto Sans TC 把 `notes` 裡的 `TEXT` 內容排成圖並做成鏡頭（`still`），取代影片模型寫字。
-- 影格與影音審片目前照 `skills/video-review.md` 手動做。
-7. vision 審片：抽影格交給多模態模型比對定裝圖（臉、服裝、手、亂碼文字、浮水印），不合格自動重生。
+- 影音審片（台詞、口型）目前照 `short-drama-review` 的 `video-review.md` 手動做。
+7. vision 審片：`review` 會做好影格和定裝圖的對照圖，由 agent 看圖記 pass／fail，不合格自動重生。還可以做：直接呼叫多模態模型判斷，不經過 agent。
 8. 字幕樣式與安全區（避開 App 介面遮擋的上下區域）。
 9. 匯出剪映／DaVinci：輸出 FCPXML 或 EDL，方便人工精修。
 

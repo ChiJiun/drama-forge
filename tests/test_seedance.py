@@ -649,6 +649,8 @@ class SeedanceTest(unittest.TestCase):
     def test_one_impossible_shot_does_not_hold_up_the_rest(self):
         self.p.config.video_providers = ["flow"]
         self.ep.shots[0].kind = "still"
+        self.ep.shots[0].notes = "TEXT T1 [紙張/印刷] 內容"
+        self.ep.shots[0].provider = "flow"  # which cannot make one
         self.p.save_episode(self.ep)
         step = next_steps(self.p)[0]
         self.assertEqual(step.kind, "run")

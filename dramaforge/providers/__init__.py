@@ -11,16 +11,19 @@ from .base import ProviderError
 from .elevenlabs import ElevenLabsTTS
 from .fal_seedance import VERSIONS as SEEDANCE_VERSIONS
 from .fal_seedance import FalSeedanceVideo
-from .flow_handoff import FlowHandoffImage, FlowHandoffVideo
+from .flow_handoff import HANDOFF, FlowHandoffImage, FlowHandoffVideo, GeminiAppImage, GeminiAppVideo
 from .gemini import GeminiImage, GeminiOmniVideo, GeminiTTS
 from .mock import MockImage, MockTTS, MockVideo
+from .textcard import TextCardVideo
 
 
 def video_provider(name: str, project_root: Path):
     table = {
         "mock": MockVideo,
+        "textcard": TextCardVideo,
         "gemini-omni": GeminiOmniVideo,
         "flow": lambda: FlowHandoffVideo(project_root),
+        "gemini-app": lambda: GeminiAppVideo(project_root),
         **{n: (lambda n=n: FalSeedanceVideo(n)) for n in SEEDANCE_VERSIONS},
     }
     if name not in table:
@@ -30,7 +33,8 @@ def video_provider(name: str, project_root: Path):
 
 def image_provider(name: str, project_root: Path | None = None):
     table = {"mock": MockImage, "gemini-image": GeminiImage,
-             "flow": lambda: FlowHandoffImage(project_root or Path("."))}
+             "flow": lambda: FlowHandoffImage(project_root or Path(".")),
+             "gemini-app": lambda: GeminiAppImage(project_root or Path("."))}
     if name not in table:
         raise ProviderError(f"unknown image provider {name!r}; known: {sorted(table)}")
     return table[name]()
@@ -52,6 +56,6 @@ def workflow_family(name: str) -> list[str]:
     return [name]
 
 
-VIDEO_PROVIDERS = ["mock", "gemini-omni", *SEEDANCE_VERSIONS, "flow"]
-IMAGE_PROVIDERS = ["mock", "gemini-image", "flow"]
+VIDEO_PROVIDERS = ["mock", "gemini-omni", *SEEDANCE_VERSIONS, "flow", "gemini-app"]
+IMAGE_PROVIDERS = ["mock", "gemini-image", "flow", "gemini-app"]
 TTS_PROVIDERS = ["mock", "gemini-tts", "elevenlabs"]

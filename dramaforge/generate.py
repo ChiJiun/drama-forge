@@ -19,7 +19,7 @@ from .prompts import build_request
 from .providers import video_provider
 from .providers.base import AccountError, NotReady, ProviderError, VideoRequest, VideoResult, resolution_lines
 from .providers.fal_seedance import MAX_COLLECTS, job_path, read_job, write_job
-from .providers.flow_handoff import VIDEO_EXT
+from .providers.flow_handoff import HANDOFF, VIDEO_EXT
 from .router import Choice, choose
 from .schema import Episode, Shot
 
@@ -53,7 +53,7 @@ def next_take_path(project: Project, ep: int, shot: Shot, provider: str = "") ->
     Flow card of this shot uses, so the two workflows never claim the same take."""
     d = project.takes_dir(ep, shot.id)
     cards = _card_takes(project, ep, shot)
-    if provider == "flow":
+    if provider in HANDOFF:
         for t in cards:
             if not _has_video(d / f"{t}.mp4") and not job_path(d / f"{t}.mp4").exists():
                 return d / f"{t}.mp4"
@@ -100,7 +100,7 @@ def review_take(path: Path, shot: Shot) -> tuple[list[str], list[str]]:
     Blocking: unreadable, too short, not 9:16, black frames or a hard cut inside the
     part of the clip the edit will use. Warning: frozen picture (the model stalled),
     cuts/black outside the used part. Faces, hands and continuity still need a human
-    or vision model (skills/review-checklist.md).
+    or vision model (`dramaforge review`, short-drama-review skill).
     """
     try:
         info = summary(path)
@@ -320,10 +320,11 @@ def file_flow_clips(project: Project, live: _Live, shot: Shot, *, resolution: st
     use. Generates nothing. Returns (anything there, good takes the cards asked for)."""
     ep, over = live.ep, shot.selected_take if reselect else None
     clips = flow_clips(project, ep.number, shot)
-    flow, asked = video_provider("flow", project.root), 1
+    asked = 1
     for out in clips:
         card_file = _card_file(project, ep.number, shot, out.stem)
         card = json.loads(card_file.read_text(encoding="utf-8")) if card_file.exists() else {}
+        flow = video_provider(card.get("provider", "flow"), project.root)  # the tool the card was for
         cont = _continuity_path(project, ep, shot)
         req = _provider_request(project, ep, shot, flow, flow.caps.fit_resolution(resolution) or "720p", None,
                                 cont and cont[0])
@@ -335,7 +336,7 @@ def file_flow_clips(project: Project, live: _Live, shot: Shot, *, resolution: st
         except NotReady as e:
             log(f"  {shot.id}: {e}")
             continue
-        _file_take(project, live, shot, "flow", req, res, 0.0, ledger, log, over=over)
+        _file_take(project, live, shot, flow.name, req, res, 0.0, ledger, log, over=over)
     return bool(clips), asked
 
 
@@ -405,7 +406,7 @@ def generate_shot(project: Project, live: _Live, shot: Shot, *, resolution: str,
     if filed:  # filing never spends money; Flow goes on only while more takes were asked for
         takes = max(takes, asked)
         missing = takes - good_takes(project, ep.number, shot)
-        if choice.provider != "flow" or reselect or missing <= 0:
+        if choice.provider not in HANDOFF or reselect or missing <= 0:
             return made
     else:
         missing = takes
