@@ -267,7 +267,7 @@ class ProFeaturesTest(unittest.TestCase):
                 captured.update(text=text, voice=voice, rate=rate, pitch=pitch)
 
             async def save(self, path):
-                synthesize_preset("ding", Path(path), duration=0.4)
+                synthesize_preset("ding", Path(path))
 
         fake_mod = types.SimpleNamespace(Communicate=_FakeCommunicate)
         out_wav = self.proj.root / "edge_out.wav"
