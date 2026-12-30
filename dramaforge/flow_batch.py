@@ -64,8 +64,12 @@ def _needed(project: Project, c: dict, episodes: dict) -> bool:
     if c["type"] == "image":  # of somebody or some place still in the bible, without a picture from elsewhere
         x = next((x for x in [*project.bible.characters, *project.bible.locations]
                   if c["card"] in (f"img_{x.id}_sheet", f"img_{x.id}_plate")), None)
-        return x is not None and (not x.ref_images or c["target"] in x.ref_images
-                                  or not all(project.resolve(r).exists() for r in x.ref_images))
+        if x is not None:
+            return (not x.ref_images or c["target"] in x.ref_images
+                    or not all(project.resolve(r).exists() for r in x.ref_images))
+        # Multi-angle location plates (e.g. img_l01_side_plate, img_l09_low_plate)
+        return any(c["card"].startswith(f"img_{loc.id}_") and c["card"].endswith("_plate")
+                   for loc in project.bible.locations)
     if c["type"] == "upscale":
         n, shot_id = c["episode"], c["shot"]
     else:
