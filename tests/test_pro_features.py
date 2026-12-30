@@ -270,7 +270,7 @@ class ProFeaturesTest(unittest.TestCase):
                 synthesize_preset("ding", Path(path), duration=0.4)
 
         fake_mod = types.SimpleNamespace(Communicate=_FakeCommunicate)
-        out_wav = self.root / "edge_out.wav"
+        out_wav = self.proj.root / "edge_out.wav"
         with _mock.patch.dict(sys.modules, {"edge_tts": fake_mod}), \
              _mock.patch("importlib.util.find_spec", return_value=object()):
             self.assertTrue(prov.available())
