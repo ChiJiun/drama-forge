@@ -192,20 +192,21 @@ def layout(carrier: str, style: str, lines: list[str]) -> _Ass:
         a = _Ass()
         head = lines[0] if len(lines) >= 2 else ""
         body = lines[1:] if head else lines
-        head_size = min(84, max(48, int(740 / max(1.0, _wide(head))))) if head else 0
-        size, rows = _fit(body, 740, 560, 88)
-        h = max(int(len(rows) * size * 1.55) + (280 if head else 200), 540)
+        head_size = min(70, max(44, int(740 / max(1.0, _wide(head))))) if head else 0
+        size, rows = _fit(body, 740, 520, 86)
+        header_h = 176 if head else 84
+        body_h = int(len(rows) * size * 1.55)
+        white_h = max(body_h + 150, 320)
+        h = header_h + white_h
         top = (H - 180 - h) // 2
         a.box(92, top + 22, 896, h, "000000", alpha="55", blur=24, r=26)
         a.box(88, top, 904, h, "F6F4F0", r=26)
-        a.box(88, top, 904, 150, "3E2A1C", r=24)  # dark tech-navy header
-        a.box(88, top + 144, 904, 10, "D89830")  # cyan-blue accent line
+        a.box(88, top, 904, header_h, "3E2A1C", r=24)  # dark tech-navy header
+        a.box(88, top + header_h - 6, 904, 10, "D89830")  # cyan-blue accent line
         a.box(W // 2 - 76, top + 26, 152, 22, "F6F4F0", r=11)  # lanyard slot
         if head:
-            a.text(W // 2, top + 102, head, head_size, "FFFFFF", font=font, bold=True)
-            y = top + 200
-        else:
-            y = top + 190
+            a.text(W // 2, top + 114, head, head_size, "FFFFFF", font=font, bold=True)
+        y = top + header_h + (white_h - body_h) // 2
         for i, row in enumerate(rows):
             a.text(W // 2, y + int((i + 0.5) * size * 1.55), row, size, "26201C", font=font, bold=True)
         return a

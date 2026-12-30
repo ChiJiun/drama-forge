@@ -267,6 +267,27 @@ class PipelineTest(unittest.TestCase):
             ass = layout(carrier, style, lines)
             self.assertGreaterEqual(len(ass.rows), 5)
 
+    def test_refs_angles_and_base_character_and_lint_guardrails(self):
+        from dramaforge.cli import main
+        from dramaforge.lint import lint_episode
+        from dramaforge.schema import Character, to_json
+        self.p.bible.characters.append(
+            Character(id="c99", name="西裝阿哲", description="22 歲，西裝", ref_images=["refs/c99_sheet.png"])
+        )
+        self.p.bible.characters.append(
+            Character(id="c98", name="便服阿哲", description="22 歲，便服", ref_images=["refs/c98_sheet.png"])
+        )
+        (self.p.root / "bible.json").write_text(to_json(self.p.bible), encoding="utf-8")
+        loc_id = self.p.bible.locations[0].id
+        (self.p.root / "project.json").write_text(to_json(self.p.config), encoding="utf-8")
+        main(["refs", str(self.p.root), "--only", loc_id, "--angles", "side,topdown"])
+        self.assertTrue((self.p.root / f"refs/{loc_id}_side_plate.png").exists())
+        self.assertTrue((self.p.root / f"refs/{loc_id}_topdown_plate.png").exists())
+        ep = self.p.load_episode(1)
+        warns = lint_episode(self.p, ep)
+        self.assertTrue(any("base_character" in w for w in warns), warns)
+        self.assertTrue(any("consecutive shots" in w for w in warns), warns)
+
 
 if __name__ == "__main__":
     unittest.main()

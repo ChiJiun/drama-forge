@@ -296,17 +296,17 @@ def parse_script(text: str) -> tuple[ProjectConfig, Bible, list[Episode], list[s
     people = entries("3", PERSON, ["年齡、性別", "臉與髮型", "服裝", "一個辨識特徵"], [], "角色", "c")
     places = entries("4", PLACE, ["地點與時間", "一定要有的東西"], ["光線與天氣"], "場景", "l")
     for p in people.values():
-        manner = need(p["fields"], "個性與說話方式", f"角色「{p['name']}」")
-        p["description"] += f"，個性與說話方式：{manner}" if manner else ""  # goes with every shot, also the silent ones
+        p["personality"] = need(p["fields"], "個性與說話方式", f"角色「{p['name']}」")
     look = "，".join(w for w in (optional(work, "畫面風格"), work.get("類型與語氣", "")) if w)
     avoid = work.get("絕對不要出現的東西", "")
     bible = Bible.from_dict({
         "style": STYLE + (f", {look}" if look else ""),
         "negative": NEGATIVE + (f", {avoid}" if not _none(avoid) else ""),
         "characters": [{"id": p["id"], "name": p["name"], "description": p["description"],
+                        "personality": p["personality"],
                         "ref_images": [f"refs/{p['id']}_sheet.png"],
                         "voice": {"provider": "mock", "voice": p["id"],
-                                  "style": optional(p["fields"], "聲音") or p["fields"].get("個性與說話方式", "")}}
+                                  "style": optional(p["fields"], "聲音") or p["personality"]}}
                        for p in people.values()],
         "locations": [{"id": p["id"], "name": p["name"], "description": p["description"],
                        "ref_images": [f"refs/{p['id']}_plate.png"]} for p in places.values()],

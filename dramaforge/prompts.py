@@ -60,6 +60,8 @@ def build_prompt(project: Project, shot: Shot) -> str:
             unseen = speaker is not None and speaker.id not in shot.characters
             parts.append(f'{who}{" (" + how + ")" if how else ""} says {"from off screen, not seen, " if unseen else ""}'
                          f'in Taiwanese Mandarin: "{ln.text}"')
+            if speaker and speaker.personality and speaker.personality != voice:
+                parts.append(f"Performance ({who}): {speaker.personality}.")
             if unseen and shot.characters and len(native) == 1:
                 parts.append("Whoever is in the frame listens with a closed mouth.")
     elif vo:

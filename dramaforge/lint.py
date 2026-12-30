@@ -7,6 +7,9 @@ from .schema import Episode
 
 # Gemini Omni Flash 1.2 (and Flow): up to 3 reference images per character, 2 characters.
 OMNI_MAX_CHARS, OMNI_MAX_PER_CHAR = 2, 3
+MAX_STILL_RATIO = 0.12
+MAX_STILL_COUNT = 3
+MAX_CONSECUTIVE_SAME_PLATE = 4
 
 
 def lint_episode(project: Project, ep: Episode) -> list[str]:
@@ -19,15 +22,48 @@ def lint_episode(project: Project, ep: Episode) -> list[str]:
                 warn.append(f"bible/{c.id}: ref image missing: {r} (run `refs` or fix the path)")
         if not c.voice.get("voice"):
             warn.append(f"bible/{c.id}: no fixed voice set (voice consistency is scored)")
+    # Detect potential cross-outfit / cross-age variants that forgot `base_character` face lock
+    by_suffix: dict[str, list[str]] = {}
+    for c in b.characters:
+        if len(c.name) >= 3:
+            by_suffix.setdefault(c.name[-2:], []).append(c.id)
+    for suffix, cids in by_suffix.items():
+        if len(cids) >= 2 and all(b.character(cid).base_character is None for cid in cids):
+            warn.append(f"bible: characters {', '.join(cids)} share name suffix '{suffix}' without `base_character`; "
+                        "set `base_character` on outfit/age variants to lock face identity across sheets")
     for loc in b.locations:
         for r in loc.ref_images:
             if not project.resolve(r).exists():
                 warn.append(f"bible/{loc.id}: ref image missing: {r}")
+
+    still_shots = []
+    run_loc: str | None = None
+    run_count = 0
+    reported_loc_runs: set[str] = set()
     for s in ep.shots:
         where = f"ep{ep.number:02d}/{s.id}"
         for f in (s.first_frame, s.last_frame):
             if f and not project.resolve(f).exists():
                 warn.append(f"{where}: frame image missing: {f}")
+        plate = (s.location_plate or "").strip()
+        if plate and plate.lower() not in {"none", "omit", "off"} and not project.resolve(plate).exists():
+            warn.append(f"{where}: location_plate missing: {plate} (run `refs --angles ...` or fix the path)")
+        if s.kind == "still":
+            still_shots.append(s)
+        else:
+            uses_default_plate = not plate and not s.first_frame
+            if uses_default_plate and s.location == run_loc:
+                run_count += 1
+            elif uses_default_plate:
+                run_loc, run_count = s.location, 1
+            else:
+                run_loc, run_count = None, 0
+            if run_count >= MAX_CONSECUTIVE_SAME_PLATE and run_loc not in reported_loc_runs:
+                reported_loc_runs.add(run_loc)
+                warn.append(f"ep{ep.number:02d}: {run_count}+ consecutive shots in {run_loc} share the same frontal "
+                            "location plate (risk of flat wallpaper look -> use `refs --angles side,topdown` or "
+                            "`location_plate: 'none'` on overhead/close-up shots)")
+
         with_refs = [cid for cid in s.characters if b.character(cid).ref_images]
         if omni_like and len(with_refs) > OMNI_MAX_CHARS:
             warn.append(f"{where}: {len(with_refs)} characters with refs; Omni/Flow keeps 2 -> "
@@ -46,6 +82,17 @@ def lint_episode(project: Project, ep: Episode) -> list[str]:
                     and ln.speaker in s.characters and b.character(ln.speaker).show_face:
                 warn.append(f"{where}: {ln.speaker} speaks as voice-over in a {s.size}; viewers expect "
                             "lips to move -> use mode 'native', or frame from behind / off-face")
+
+    if still_shots:
+        still_sec = sum(s.duration for s in still_shots)
+        if len(still_shots) > MAX_STILL_COUNT or (ep.duration > 0 and still_sec / ep.duration > MAX_STILL_RATIO):
+            warn.append(f"ep{ep.number:02d}: {len(still_shots)} textcard shots ({still_sec:.1f}s / "
+                        f"{(still_sec / max(ep.duration, 1e-6)) * 100:.0f}% of episode) exceed the pacing budget "
+                        f"(<= {MAX_STILL_COUNT} cards and <= {int(MAX_STILL_RATIO * 100)}%)")
+        if not ep.bgm:
+            warn.append(f"ep{ep.number:02d}: has {len(still_shots)} silent textcard shot(s) with no `bgm`; "
+                        "add a licensed BGM track to avoid dead-air drops on cuts")
+
     if set(project.config.tts_providers) <= {"mock"} and any(ln.mode == "vo" for s in ep.shots for ln in s.lines):
         warn.append(f"ep{ep.number:02d}: voice-over lines, but no voice service is set (tts_providers is only 'mock', "
                     "a test sound)")

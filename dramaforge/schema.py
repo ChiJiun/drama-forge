@@ -94,6 +94,9 @@ class Character:
     # Optional base character id (e.g. "c07") whose ref sheet locks the face when this
     # entry is an outfit/age variant of the same person.
     base_character: str | None = None
+    # Performance/speaking manner kept separate from visual appearance so character sheets
+    # and silent shots are not polluted by personality cues.
+    personality: str = ""
 
 
 @dataclass

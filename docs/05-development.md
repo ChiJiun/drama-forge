@@ -87,10 +87,12 @@ python -m dramaforge archive myshow             # 過程檔 zip
 - 影片檔不在 git 裡，換機器時要把專案的 `takes/` 一起複製過去才能 `build`。
 - 2026-12-30 品質升級（依 EP01 實測回推）：
   - `schema.py` / `prompts.py`：`Shot` 新增 `location_plate`（可設 `"none"` 省略正面空景或指定多角度場景圖），並在俯拍／過肩／側拍／特寫自動補上 3D 透視切換指令，解除單張正面背景貼圖感。
-  - `schema.py` / `cli.py`：`Character` 新增 `base_character`，跨造型／跨年齡定裝圖自動帶入基礎角色定裝圖鎖臉。
-  - `providers/textcard.py`：新增 `系統/結算/HUD`、`識別/科技/名牌` 樣式，並升級 `手機/通知` 為暗色鎖屏通知卡（含 `＋`/`－` 金額語意著色）。
+  - `schema.py` / `cli.py`：`Character` 新增 `base_character`，跨造型／跨年齡定裝圖自動帶入基礎角色定裝圖鎖臉；`refs` 新增 `--angles side,topdown,low|all` 產生多角度場景空景工作卡。
+  - `schema.py` / `script_import.py` / `prompts.py`：`Character` 新增 `personality` 欄位，將外觀描述與「個性與說話方式」分離，僅在有對白鏡頭輸出 `Performance (...)` 表演指令，避免非對白與定裝圖被個性描述污染。
+  - `providers/textcard.py`：新增 `系統/結算/HUD`、`識別/科技/名牌`（含加高識別頭與置中排版）樣式，並升級 `手機/通知` 為暗色鎖屏通知卡（含 `＋`/`－` 金額語意著色）。
+  - `lint.py`：`validate` 新增品質護欄（字卡數量 `> 3` 或佔比 `> 12%` 警示、同場景連 4 鏡共用預設正面空景警示、含靜音字卡卻未設 BGM 警示、同後綴角色未綁 `base_character` 警示、自訂 `location_plate` 缺檔警示）。
   - `audio.py`：重寫 `wrap_cjk` 中文智慧斷行，依標點分句並平衡行寬，避免切詞與 1–2 字孤行。
-  - `assemble.py`：每個片段頭尾補 15ms 音訊淡入淡出消除切鏡爆音；修正純原生對白（無 VO 軌）被誤降 `-6dB` 且 BGM 無法對原生對白側鏈閃避的問題。
+  - `assemble.py`：每個片段頭尾補 15ms 音訊淡入淡出消除切鏡爆音；修正純原生對白（無 VO 軌）被誤降 `-6dB` 且 BGM 無法對原生對白側鏈閃避的問題，並補齊 `aformat=channel_layouts=stereo` 相容 ffmpeg 5.1+。
   - `.claude/skills/`：同步更新 `short-drama-art`、`short-drama-storyboard`、`short-drama-review`，納入多角度場景、跨造型鎖臉、字卡配額、Match-Cut 軸線鎖定與原生對白聽審門檻。
 
 ## 5. 最大的痛點：檔案搬運

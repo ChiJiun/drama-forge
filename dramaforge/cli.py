@@ -306,12 +306,31 @@ def cmd_refs(a):
                   f"even soft light, no text labels. {c.description.rstrip('.')}. "
                   f"Style: {p.bible.style.replace('vertical 9:16 ', '')}. Avoid: {avoid_list(p.bible.negative)}")
         make(prompt, out, aspect="16:9", ref_images=face_refs)
+    ANGLE_PROMPTS = {
+        "side": "45-degree side / over-the-shoulder reverse perspective of the same location",
+        "topdown": "direct top-down bird's-eye overhead perspective looking straight down at the same location",
+        "low": "dramatic low-angle upward perspective looking up across the same location",
+    }
+    raw_angles = getattr(a, "angles", None) or ""
+    req_angles = list(ANGLE_PROMPTS) if raw_angles.strip().lower() == "all" else [
+        x.strip().lower() for x in raw_angles.split(",") if x.strip()
+    ]
+    if bad_angles := [x for x in req_angles if x not in ANGLE_PROMPTS]:
+        raise SchemaError(f"unknown location angle(s): {', '.join(bad_angles)} (choose from: {', '.join(ANGLE_PROMPTS)}, all)")
     for loc in (x for x in p.bible.locations if x.id in only):
-        out = p.p("refs", f"{loc.id}_plate.png")
-        if out.exists() and not a.force:
-            continue
-        prompt = f"Empty location plate, vertical 9:16, no people, signs and posters left blank. {loc.description.rstrip('.')}. Style: {p.bible.style}. Avoid: {avoid_list(p.bible.negative)}"
-        make(prompt, out)
+        base_out = p.p("refs", f"{loc.id}_plate.png")
+        if not base_out.exists() or a.force:
+            prompt = f"Empty location plate, vertical 9:16, no people, signs and posters left blank. {loc.description.rstrip('.')}. Style: {p.bible.style}. Avoid: {avoid_list(p.bible.negative)}"
+            make(prompt, base_out)
+        for ang in req_angles:
+            ang_out = p.p("refs", f"{loc.id}_{ang}_plate.png")
+            if ang_out.exists() and not a.force:
+                continue
+            loc_refs = [str(base_out)] if base_out.exists() else []
+            prompt = (f"Empty location plate, {ANGLE_PROMPTS[ang]}, vertical 9:16, no people, signs and posters left blank, "
+                      f"consistent lighting and architecture with the main location. {loc.description.rstrip('.')}. "
+                      f"Style: {p.bible.style}. Avoid: {avoid_list(p.bible.negative)}")
+            make(prompt, ang_out, ref_images=loc_refs)
     if waiting:
         print(f"{waiting} image cards waiting in handoff/ (`dramaforge run` tells how to go on)")
     if any(not x.ref_images for x in [*p.bible.characters, *p.bible.locations]):
@@ -525,7 +544,7 @@ def main(argv: list[str] | None = None) -> None:
     sp.add_argument("action", nargs="?", choices=["status", "ingest", "upscale"], default="status")
     sp.add_argument("--from", dest="src"); sp.add_argument("--dry-run", action="store_true")
     sp = add("plan", cmd_plan, ep=True); sp.add_argument("--final", action="store_true"); sp.add_argument("-v", "--verbose", action="store_true")
-    sp = add("refs", cmd_refs); sp.add_argument("--force", action="store_true"); sp.add_argument("--only", metavar="c01,l01")
+    sp = add("refs", cmd_refs); sp.add_argument("--force", action="store_true"); sp.add_argument("--only", metavar="c01,l01"); sp.add_argument("--angles", metavar="side,topdown,low|all")
     sp = add("gen", cmd_gen, ep=True)
     sp.add_argument("--shots"); sp.add_argument("--takes", type=int)
     sp.add_argument("--final", action="store_true"); sp.add_argument("--force", action="store_true")
