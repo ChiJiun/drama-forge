@@ -19,7 +19,7 @@ license: MIT
 
 - **先跑自動 QA 再人工聽審**：`python -m dramaforge qa 專案 -e N --backend heuristic` 會自動抓出無聲原生對白（`< -50 dB`）與尾音疑似切字（最後 0.15 秒 `> -24 dB`）；加上 `--asr` 可比對中文字幕準確率，`--apply` 會自動把未過關版本取消選用。
 - **影片模型講的台詞（`native`）**：字幕照劇本，聲音要有人聽過才算數。你聽不到聲音，就寫「聲音未檢查」。
-- **每個角色從頭到尾同一個聲音**：聽起來像換人，就重生那一鏡，或整個角色改用配音。若中文多音字或數字念歪，先改台詞寫法（阿拉伯數字改中文、長句加逗號氣口）再重生；或於關鍵鏡頭改用獨立 TTS 音檔（如 ElevenLabs 或台灣國語模型）。
+- **每個角色從頭到尾同一個聲音**：聽起來像換人，就重生那一鏡，或整個角色改用配音。若中文多音字或數字念歪，先改台詞寫法（阿拉伯數字改中文、長句加逗號氣口）再重生；或改用內建免費台灣國語 `edge-tts` provider（`pip install edge-tts`，預設 `zh-TW-HsiaoChenNeural`／`male`=`zh-TW-YunJheNeural`／`system`=`zh-TW-HsiaoYuNeural`，免顯卡免 API Key）或付費 `elevenlabs`。
 - **逐鏡音效（`sfx_cues`）與多段配樂（`bgm_segments`）**：
   - 可在各鏡頭填 `sfx_cues` 套用 8 種內建免費程序化音效（`preset:ding`、`chime`、`buzz`、`whoosh`、`impact`、`glitch`、`heartbeat`、`click`）或自備音效檔。
   - 可在分鏡檔填 `bgm` 或多段 `bgm_segments`（依起訖鏡頭切換曲目與音量，並在反轉／吐槽字卡前填 `"track": "silence"` 製造 0.5–1 秒抽空留白）；有台詞時預設會自動側鏈壓低音量。

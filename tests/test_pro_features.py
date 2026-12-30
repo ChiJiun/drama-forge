@@ -240,6 +240,45 @@ class ProFeaturesTest(unittest.TestCase):
         self.assertEqual(_split_csv(["S03,S09", "S18"]), ["S03", "S09", "S18"])
         self.assertEqual(_split_csv(None), [])
 
+    def test_edge_tts_provider_voice_style_and_synthesis(self):
+        import sys
+        import types
+        from unittest import mock as _mock
+        from dramaforge.providers import TTS_PROVIDERS, tts_provider
+        from dramaforge.providers.base import TTSRequest
+        from dramaforge.providers.edge_tts import parse_style, resolve_voice
+        from dramaforge.sfx import synthesize_preset
+
+        self.assertIn("edge-tts", TTS_PROVIDERS)
+        prov = tts_provider("edge-tts")
+        self.assertFalse(prov.paid)
+        self.assertEqual(resolve_voice("male"), "zh-TW-YunJheNeural")
+        self.assertEqual(resolve_voice("system"), "zh-TW-HsiaoYuNeural")
+        self.assertEqual(resolve_voice("narrator"), "zh-TW-HsiaoChenNeural")
+        self.assertEqual(resolve_voice("zh-TW-YunJheNeural"), "zh-TW-YunJheNeural")
+        self.assertEqual(parse_style("急促"), ("+10%", "+0Hz"))
+        self.assertEqual(parse_style("低沉慢"), ("-8%", "-2Hz"))
+        self.assertEqual(parse_style("rate=+12% pitch=-3Hz"), ("+12%", "-3Hz"))
+
+        captured = {}
+
+        class _FakeCommunicate:
+            def __init__(self, text, voice, rate="+0%", pitch="+0Hz"):
+                captured.update(text=text, voice=voice, rate=rate, pitch=pitch)
+
+            async def save(self, path):
+                synthesize_preset("ding", Path(path), duration=0.4)
+
+        fake_mod = types.SimpleNamespace(Communicate=_FakeCommunicate)
+        out_wav = self.root / "edge_out.wav"
+        with _mock.patch.dict(sys.modules, {"edge_tts": fake_mod}), \
+             _mock.patch("importlib.util.find_spec", return_value=object()):
+            self.assertTrue(prov.available())
+            prov.synthesize(TTSRequest(text="歡迎來到台灣", voice="male", style="冷靜"), out_wav)
+        self.assertTrue(out_wav.exists() and out_wav.stat().st_size > 1000)
+        self.assertEqual(captured["voice"], "zh-TW-YunJheNeural")
+        self.assertEqual(captured["pitch"], "-2Hz")
+
 
 if __name__ == "__main__":
     unittest.main()
