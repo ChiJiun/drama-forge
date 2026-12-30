@@ -16,7 +16,7 @@ license: MIT
 |---|---|---|
 | 劇本 | 編劇的原稿，任何格式都可以 | 無 |
 | 分鏡 | `templates/script-template.md` 格式的稿，或 `episodes/epNN.shots.json` | `python -m dramaforge import 新資料夾 分鏡.md`，再跑 `python -m dramaforge validate 新資料夾 -e N` |
-| 片段 | `takes/epNN/SNN/` | `python -m dramaforge review 專案 -e N`，再照下面「審片段」 |
+| 片段 | `takes/epNN/SNN/` | 先跑 `python -m dramaforge qa 專案 -e N --backend heuristic`（可加 `--asr`／`--vision`），再跑 `python -m dramaforge review 專案 -e N` 照下面「審片段」 |
 | 成片 | `out/epNN_final.mp4` | `python -m dramaforge check 影片` |
 
 ## 劇本
@@ -52,9 +52,10 @@ license: MIT
 
 ## 審片段
 
-1. `python -m dramaforge review 專案 -e N` 會替每個還沒看過的版本做一張圖：上排是開頭、中間、結尾和每句台詞開口的影格，下排是要比對的定裝圖和場景圖。同時印出這一鏡預期的動作、人物和文字。
-2. 逐張打開看，照 [references/review-checklist.md](references/review-checklist.md) 檢查。有字的地方放大看。
-3. 逐鏡記錄，不能沒看就記 pass：
+1. **先跑自動 QA 預篩**：執行 `python -m dramaforge qa 專案 -e N --backend heuristic`（可加 `--asr` 做中文台詞比對、`--vision` 做接觸表視覺檢查；加 `--apply` 自動取消選用未過關版本），優先把無聲原生對白（`< -50 dB`）與尾音疑似切字（最後 0.15 秒 `> -24 dB`）的鏡頭抓出來。
+2. `python -m dramaforge review 專案 -e N` 會替每個還沒看過的版本做一張圖：上排是開頭、中間、結尾和每句台詞開口的影格，下排是要比對的定裝圖和場景圖。同時印出這一鏡預期的動作、人物和文字。
+3. 逐張打開看，照 [references/review-checklist.md](references/review-checklist.md) 檢查。有字的地方放大看。
+4. 逐鏡記錄，不能沒看就記 pass：
 
 ```bash
 python -m dramaforge review 專案 -e N S03 pass

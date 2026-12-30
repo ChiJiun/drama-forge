@@ -20,7 +20,7 @@ license: MIT
 
 - 同一個主場景若連續超過 4 鏡、或有明顯機位變化（正上方俯拍、過肩反打、特寫），**不要把同一張正面空景圖貼給所有鏡頭**，否則影片模型會鎖死在同一個平面背景像綠幕。
 - 做法：
-  1. 在 `refs/` 多做 1–2 張不同視角的場景圖（例如 `l01_topdown.png`、`l01_ots.png`），在該鏡頭的 `episodes/epNN.shots.json` 填入 `"location_plate": "refs/l01_topdown.png"`。
+  1. 用指令自動產出多角度場景圖工作卡：`python -m dramaforge refs 專案 --only l01,l06 --angles side,topdown,low`（支援 `side`、`topdown`、`low` 或 `all`），生成並歸檔到 `refs/` 後，在該鏡頭的 `episodes/epNN.shots.json` 填入 `"location_plate": "refs/l01_side_plate.png"`。
   2. 純俯拍、大特寫或完全不需要遠景構圖的鏡頭，直接在該鏡頭填 `"location_plate": "none"`，讓模型依 `Location` 文字與 `Camera` 視角自然生成透視，不被正面空景鎖死。
 - 空景、沒有人。寫清楚門、窗、櫃檯的相對位置，以及光從哪裡來。
 - **招牌、海報、包裝只留色塊**。有假字就重生，影片會照著抄。
@@ -52,7 +52,7 @@ license: MIT
 
 ## 改動規則
 
-- 角色的 `description` 是固定段落，不依鏡頭改寫（且只放外型與服裝，不要把性格或表情傾向寫進外觀描述以免干擾表演）。要改就整集重生。
+- 角色的 `description` 是固定段落，不依鏡頭改寫，且**只放外型、年齡感與服裝**；性格與說話習慣請放進獨立的 `personality` 欄位，避免干擾外觀生成。要改就整集重生。
 - 換裝等於新角色：另寫描述、另做定裝圖，並設定 `base_character` 鎖定同一張臉。
 - 重做某一張：`dramaforge refs PROJECT --force --only c01`（可用逗號列多個角色或場景 id），再 `run`。舊圖移到 `refs/old/`，還沒做的鏡頭會自動改附新圖。
 - 換參考圖後，已經做好的鏡頭只重生有用到它的。

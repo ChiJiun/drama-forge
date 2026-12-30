@@ -26,7 +26,10 @@ license: MIT
    - `handoff/pack/`：角色圖、場景圖和固定描述。**Flow 換新帳號要先全部上傳**；Gemini App 是每張卡各自附圖，不用先傳。
    - `handoff/AGENT_PROMPT.md`：瀏覽器 agent 的操作規則，先讀完再動手。
 2. 用使用者已經登入的分頁，照卡片原文貼 prompt、附檔、設定、下載。
-3. `python -m dramaforge run 專案 --from 下載資料夾`，會自動對卡、收件、機器審片，再告訴你下一步。
+3. 收檔二選一：
+   - **即時自動收檔（推薦）**：另開終端機跑 `python -m dramaforge flow 專案 watch`，監控下載資料夾並自動跳過 `.crdownload`／`.part` 暫存檔，一下載完就歸位。
+   - **整批收檔**：全部載完後跑 `python -m dramaforge run 專案 --from 下載資料夾`，會自動對卡、收件、機器審片，再告訴你下一步。
+4. 需要補多角度場景圖（避免同場景連鏡貼牆）時，先跑 `python -m dramaforge refs 專案 --only l01,l06 --angles side,low` 產生工作卡，再照上面步驟生成並重跑同一個 `refs` 指令自動轉檔歸位進 `refs/`。
 
 不登入、不輸入密碼、不按付費或升級、不刪生成紀錄。看到登入頁、驗證碼或額度用完就停下回報。
 
