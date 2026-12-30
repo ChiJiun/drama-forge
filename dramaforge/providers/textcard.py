@@ -147,30 +147,108 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
 
 def layout(carrier: str, style: str, lines: list[str]) -> _Ass:
-    """Colours are ASS style, blue-green-red."""
+    """Colours are ASS style, blue-green-red (BBGGRR)."""
     look, font = carrier + style, HAND if "手寫" in style else PRINT
-    if "手機" in look or "訊息" in look:
-        size, rows = _fit(lines, 700, 800, 76)
-        h, a = int(len(rows) * size * 1.5) + 100, _Ass()
-        top = 470
-        a.box(92, 150, 896, 1420, "1E1A18", r=110)  # a phone: dark frame, light screen, camera
-        a.box(114, 172, 852, 1376, "F2F0EE", r=90)
-        a.box(W // 2 - 90, 202, 180, 46, "1E1A18", r=23)
-        a.box(150, top - 150, 96, 96, "C9C2BC", r=48)  # who wrote it: a blank portrait and name
-        a.box(270, top - 118, 250, 30, "DAD5D0", r=15)
-        a.box(150, top, 780, h, "FFFFFF", r=46)
+    if any(k in look for k in ("系統", "結算", "介面", "HUD", "hud")):
+        # Dark translucent cinematic HUD / system card with semantic gold or crimson accent
+        joined = " ".join(lines)
+        warn = any(k in joined for k in ("負債", "地獄", "警告", "失敗", "扣除", "歸零"))
+        accent = "5252EB" if warn else "48B8E6"  # crimson (#EB5252) or warm gold (#E6B848)
+        badge_bg = "241C42" if warn else "1C2E3A"
+        a = _Ass()
+        if len(lines) >= 2:
+            eyebrow = lines[0]
+            body = lines[1:]
+            eye_size = min(54, max(38, int(740 / max(1.0, _wide(eyebrow)))))
+            size, rows = _fit(body, 740, 620, 112)
+            body_h = int(len(rows) * size * 1.55)
+            h = max(body_h + 290, 520)
+            top = (H - 180 - h) // 2
+            a.box(88, top + 20, 904, h, "000000", alpha="55", blur=24, r=28)
+            a.box(84, top, 912, h, accent, alpha="30", r=28)
+            a.box(88, top + 4, 904, h - 8, "1E1612", alpha="12", r=25)
+            a.box(88, top + 4, 904, 10, accent, r=4)  # top accent bar
+            a.box(W // 2 - 220, top + 58, 440, 66, badge_bg, r=33)
+            a.text(W // 2, top + 91, eyebrow, eye_size, accent, font=font, bold=True)
+            y = top + 170
+            for i, row in enumerate(rows):
+                is_last_tag = i == len(rows) - 1 and len(rows) >= 2 and _wide(row) <= 8
+                col = accent if is_last_tag else "F6F4F0"
+                a.text(W // 2, y + int((i + 0.5) * size * 1.55), row, size, col, font=font, bold=True)
+            return a
+        size, rows = _fit(lines, 740, 640, 116)
+        h = max(int(len(rows) * size * 1.55) + 220, 460)
+        top = (H - 180 - h) // 2
+        a.box(88, top + 20, 904, h, "000000", alpha="55", blur=24, r=28)
+        a.box(84, top, 912, h, accent, alpha="30", r=28)
+        a.box(88, top + 4, 904, h - 8, "1E1612", alpha="12", r=25)
+        a.box(88, top + 4, 904, 10, accent, r=4)
         for i, row in enumerate(rows):
-            a.text(200, top + 50 + int((i + 0.5) * size * 1.5), row, size, "2A2624", font=font, align=4)
+            a.text(W // 2, top + 110 + int((i + 0.5) * size * 1.55), row, size, "F6F4F0", font=font, bold=True)
         return a
-    if any(k in look for k in ("告示", "招牌", "看板")):
-        size, rows = _fit(lines, 780, 760, 150)
-        h, a = int(len(rows) * size * 1.5) + 180, _Ass()
-        top = (H - 160 - h) // 2
-        a.box(84, top + 16, 920, h, "000000", alpha="70", blur=18)
-        a.box(80, top, 920, h, "3F5A2E", r=18)
-        a.box(100, top + 20, 880, h - 40, "F4F6F4", r=10)
+
+    if any(k in look for k in ("識別", "名牌", "廠牌", "科技")):
+        # Clean semiconductor / corporate ID badge with lanyard slot and cool steel-blue header
+        a = _Ass()
+        head = lines[0] if len(lines) >= 2 else ""
+        body = lines[1:] if head else lines
+        head_size = min(84, max(48, int(740 / max(1.0, _wide(head))))) if head else 0
+        size, rows = _fit(body, 740, 560, 88)
+        h = max(int(len(rows) * size * 1.55) + (280 if head else 200), 540)
+        top = (H - 180 - h) // 2
+        a.box(92, top + 22, 896, h, "000000", alpha="55", blur=24, r=26)
+        a.box(88, top, 904, h, "F6F4F0", r=26)
+        a.box(88, top, 904, 150, "3E2A1C", r=24)  # dark tech-navy header
+        a.box(88, top + 144, 904, 10, "D89830")  # cyan-blue accent line
+        a.box(W // 2 - 76, top + 26, 152, 22, "F6F4F0", r=11)  # lanyard slot
+        if head:
+            a.text(W // 2, top + 102, head, head_size, "FFFFFF", font=font, bold=True)
+            y = top + 200
+        else:
+            y = top + 190
         for i, row in enumerate(rows):
-            a.text(W // 2, top + 90 + int((i + 0.5) * size * 1.5), row, size, "2E4722", font=font, bold=font == PRINT)
+            a.text(W // 2, y + int((i + 0.5) * size * 1.55), row, size, "26201C", font=font, bold=True)
+        return a
+
+    if any(k in look for k in ("手機", "訊息", "通知")):
+        # Sleek dark-mode smartphone lockscreen notification card with semantic +/- amount colors
+        size, rows = _fit(lines, 680, 720, 72)
+        card_h = int(len(rows) * size * 1.6) + 150
+        a = _Ass()
+        top = 500
+        a.box(96, 158, 888, 1410, "000000", alpha="55", blur=24, r=112)
+        a.box(92, 146, 896, 1424, "2C2826", r=112)  # titanium bezel
+        a.box(106, 160, 868, 1396, "141210", r=100)  # dark bezel inner
+        a.box(118, 172, 844, 1372, "221D1A", r=90)  # dark lockscreen wallpaper
+        a.box(W // 2 - 92, 200, 184, 44, "0C0A08", r=22)  # dynamic island
+        # Frosted dark notification card
+        a.box(148, top + 12, 784, card_h, "000000", alpha="50", blur=16, r=42)
+        a.box(148, top, 784, card_h, "3A332E", alpha="10", r=42)
+        # Small app dot & subtle divider
+        joined = " ".join(rows)
+        dot_col = "6BD658" if ("＋" in joined or "+" in joined) and not ("－" in joined or "-" in joined) else "E0A040"
+        a.box(188, top + 40, 34, 34, dot_col, r=10)
+        a.box(238, top + 48, 180, 18, "787068", r=9)
+        a.box(184, top + 96, 712, 2, "524A44")
+        for i, row in enumerate(rows):
+            if "＋" in row or "+" in row:
+                col = "7AE068"  # emerald green (BGR)
+            elif "－" in row or "-" in row:
+                col = "6B6BFF"  # coral red (BGR)
+            else:
+                col = "F4F2F0"
+            a.text(192, top + 124 + int((i + 0.5) * size * 1.6), row, size, col, font=font, bold=(i == 0), align=4)
+        return a
+
+    if any(k in look for k in ("告示", "招牌", "看板")):
+        size, rows = _fit(lines, 780, 760, 140)
+        h, a = int(len(rows) * size * 1.55) + 200, _Ass()
+        top = (H - 160 - h) // 2
+        a.box(84, top + 18, 920, h, "000000", alpha="65", blur=20, r=20)
+        a.box(80, top, 920, h, "324A24", r=20)
+        a.box(98, top + 18, 884, h - 36, "F4F6F4", r=12)
+        for i, row in enumerate(rows):
+            a.text(W // 2, top + 100 + int((i + 0.5) * size * 1.55), row, size, "243B1B", font=font, bold=font == PRINT)
         return a
 
     if "表" in style:  # 初一:阿哲 typed with a half-width colon, but not 22:00

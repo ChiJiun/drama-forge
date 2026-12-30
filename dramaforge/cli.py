@@ -263,7 +263,7 @@ def cmd_refs(a):
     waiting = 0
     here = {c["card"]: c["provider"] for c in load_cards(p) if c["type"] == "image" and c["_in_inbox"] and not c["_done"]}
 
-    def make(prompt, out, aspect="9:16"):
+    def make(prompt, out, aspect="9:16", ref_images: list[str] | None = None):
         nonlocal waiting
         made_with = here.get(f"img_{out.stem}")  # already downloaded: file it, whichever service comes first now
         prov = image_provider(made_with, p.root) if made_with else first
@@ -272,12 +272,12 @@ def cmd_refs(a):
             old.parent.mkdir(exist_ok=True)
             out.replace(old)
         try:
-            prov.generate(ImageRequest(prompt=prompt, aspect_ratio=aspect), out)
+            prov.generate(ImageRequest(prompt=prompt, aspect_ratio=aspect, ref_images=ref_images or []), out)
         except NotReady:
             waiting += 1
             return
         ledger.record(kind="image", episode=None, shot=None, tool=prov.name, model=prov.model,
-                      prompt=prompt, refs=[], output=out)
+                      prompt=prompt, refs=ref_images or [], output=out)
         print("  ", out.relative_to(p.root))
 
     only = set(a.only.split(",")) if a.only else {x.id for x in [*p.bible.characters, *p.bible.locations]}
@@ -289,11 +289,23 @@ def cmd_refs(a):
         out = p.p("refs", f"{c.id}_sheet.png")
         if out.exists() and not a.force:
             continue
-        prompt = (f"Character turnaround reference sheet of the same person: front close-up, three-quarter "
+        face_refs: list[str] = []
+        face_lock = ""
+        if c.base_character:
+            base = p.bible.character(c.base_character)
+            for r in base.ref_images:
+                rp = p.resolve(r)
+                if rp and rp.exists():
+                    face_refs.append(str(rp))
+                    break
+            if face_refs:
+                face_lock = (f"Keep the exact same face, facial bone structure, and identity as the reference sheet "
+                             f"({base.name}); only adapt outfit, hairstyle, and age as described. ")
+        prompt = (f"{face_lock}Character turnaround reference sheet of the same person: front close-up, three-quarter "
                   f"view, side profile and full body, arranged side by side on a plain light-grey background, "
                   f"even soft light, no text labels. {c.description.rstrip('.')}. "
                   f"Style: {p.bible.style.replace('vertical 9:16 ', '')}. Avoid: {avoid_list(p.bible.negative)}")
-        make(prompt, out, aspect="16:9")
+        make(prompt, out, aspect="16:9", ref_images=face_refs)
     for loc in (x for x in p.bible.locations if x.id in only):
         out = p.p("refs", f"{loc.id}_plate.png")
         if out.exists() and not a.force:

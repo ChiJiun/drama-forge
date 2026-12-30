@@ -85,6 +85,13 @@ python -m dramaforge archive myshow             # 過程檔 zip
 - 搬移：`workflow` 可換工具、帳號名稱和花費上限，未完成的卡會跟著改，素材整理到 `handoff/pack/`。**Gemini App 的卡沒有在真的網頁上做過**；官方說明沒寫有沒有可見浮水印，第一支要先檢查。
 - Gemini Omni：請求欄位已照官方文件與 google-genai 2.31.0 的型別修正，用假的 client 測過，**還沒用真金鑰驗證**。它不像 Seedance 有 `.fal-job` 可以重新收件：送出前先留下 `.tNN.sent`，記帳後才刪；沒拿到影片（斷線、逾時、下載失敗）時，會把估計費用計入預算並停下整批，再由人到 Google 後台確認。`gen` 等待時被中斷，下一次 `next` 會先補記這筆費用，不會直接再買。
 - 影片檔不在 git 裡，換機器時要把專案的 `takes/` 一起複製過去才能 `build`。
+- 2026-12-30 品質升級（依 EP01 實測回推）：
+  - `schema.py` / `prompts.py`：`Shot` 新增 `location_plate`（可設 `"none"` 省略正面空景或指定多角度場景圖），並在俯拍／過肩／側拍／特寫自動補上 3D 透視切換指令，解除單張正面背景貼圖感。
+  - `schema.py` / `cli.py`：`Character` 新增 `base_character`，跨造型／跨年齡定裝圖自動帶入基礎角色定裝圖鎖臉。
+  - `providers/textcard.py`：新增 `系統/結算/HUD`、`識別/科技/名牌` 樣式，並升級 `手機/通知` 為暗色鎖屏通知卡（含 `＋`/`－` 金額語意著色）。
+  - `audio.py`：重寫 `wrap_cjk` 中文智慧斷行，依標點分句並平衡行寬，避免切詞與 1–2 字孤行。
+  - `assemble.py`：每個片段頭尾補 15ms 音訊淡入淡出消除切鏡爆音；修正純原生對白（無 VO 軌）被誤降 `-6dB` 且 BGM 無法對原生對白側鏈閃避的問題。
+  - `.claude/skills/`：同步更新 `short-drama-art`、`short-drama-storyboard`、`short-drama-review`，納入多角度場景、跨造型鎖臉、字卡配額、Match-Cut 軸線鎖定與原生對白聽審門檻。
 
 ## 5. 最大的痛點：檔案搬運
 

@@ -235,7 +235,37 @@ class PipelineTest(unittest.TestCase):
 
     def test_wrap_cjk(self):
         self.assertEqual(wrap_cjk("短句", 14), "短句")
-        self.assertIn(r"\N", wrap_cjk("這是一個非常非常非常非常非常長的句子需要被換行", 14))
+        wrapped = wrap_cjk("這是一個非常非常非常非常非常長的句子需要被換行", 14)
+        self.assertIn(r"\N", wrapped)
+        # No 1-2 char orphan lines on S13/S23-like dialogue
+        for line in (
+            "請放心，所有玩家皆享有平等的努力機會。",
+            "即使您正在休息，仍有其他玩家正在為您努力。",
+        ):
+            parts = wrap_cjk(line, 15).split(r"\N")
+            self.assertTrue(all(len(p.rstrip("，。！？")) >= 3 for p in parts), parts)
+
+    def test_location_plate_override_and_angle_directive(self):
+        from dramaforge.prompts import build_prompt, build_request
+        ep = self.p.load_episode(1)
+        shot = ep.shots[0]
+        shot.size = "ELS"
+        shot.camera = "大遠景，正上方俯拍"
+        shot.location_plate = "none"
+        req = build_request(self.p, 1, shot, "360p")
+        self.assertFalse(any("plate" in r for r in req.ref_images))
+        prompt = build_prompt(self.p, shot)
+        self.assertIn("Frame strictly from the specified camera angle", prompt)
+
+    def test_cinematic_textcard_layouts(self):
+        from dramaforge.providers.textcard import layout
+        for carrier, style, lines in [
+            ("系統", "結算", ["台灣伺服器", "家庭負債 230 萬", "地獄級"]),
+            ("識別", "科技", ["TS MC HOTDOG", "製程工程部"]),
+            ("手機", "通知", ["薪資 ＋65,000", "房租 －18,000"]),
+        ]:
+            ass = layout(carrier, style, lines)
+            self.assertGreaterEqual(len(ass.rows), 5)
 
 
 if __name__ == "__main__":

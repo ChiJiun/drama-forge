@@ -47,7 +47,10 @@ def normalize_clip(src: Path, dst: Path, *, start: float, duration: float, spec:
         cmd += ["-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000"]
     cmd += ["-t", f"{duration:.3f}", "-vf", vf]
     if has_audio:
-        cmd += ["-af", f"aresample=48000,aformat=channel_layouts=stereo,apad,atrim=0:{duration:.3f}",
+        fade_d = min(0.015, duration / 4)
+        fade_out_st = max(0.0, duration - fade_d)
+        cmd += ["-af", (f"aresample=48000,aformat=channel_layouts=stereo,apad,atrim=0:{duration:.3f},"
+                        f"afade=t=in:st=0:d={fade_d:.3f},afade=t=out:st={fade_out_st:.3f}:d={fade_d:.3f}"),
                 "-map", "0:v:0", "-map", "0:a:0"]
     else:
         cmd += ["-map", "0:v:0", "-map", "1:a:0"]
@@ -125,20 +128,32 @@ def assemble_episode(project: Project, ep: Episode, *, fontsdir: str | None = No
     if bgm:
         cmd += ["-stream_loop", "-1", "-i", str(bgm)]
     sub_filter = f"ass={ass.name}" + (f":fontsdir={fontsdir}" if fontsdir else "")
-    split = 3 if bgm else 2
-    fc = [f"[0:v]{sub_filter}[v]",
-          f"[1:a]asplit={split}[vo]" + "".join(f"[sc{i}]" for i in range(split - 1)),
-          "[0:a]volume=-6dB[nat0]",
-          "[nat0][sc0]sidechaincompress=threshold=0.03:ratio=6:attack=15:release=350[nat]"]
-    mix_inputs = "[vo][nat]"
-    if bgm:
-        fc += [f"[2:a]aresample=48000,aformat=channel_layouts=stereo,volume={ep.bgm_gain_db}dB,"
+    has_vo = any(c.audio is not None for c in cues)
+    fc = [f"[0:v]{sub_filter}[v]"]
+    if has_vo:
+        split = 3 if bgm else 2
+        fc += [f"[1:a]asplit={split}[vo]" + "".join(f"[sc{i}]" for i in range(split - 1)),
+               "[0:a]volume=-6dB[nat0]",
+               "[nat0][sc0]sidechaincompress=threshold=0.03:ratio=6:attack=15:release=350[nat]"]
+        mix_inputs = "[vo][nat]"
+        if bgm:
+            fc += [f"[2:a]aresample=48000,aformat=channel_layouts=stereo,volume={ep.bgm_gain_db}dB,"
+                   f"atrim=0:{total:.3f}[bg0]",
+                   "[bg0][sc1]sidechaincompress=threshold=0.03:ratio=8:attack=15:release=500[bg]"]
+            mix_inputs += "[bg]"
+        n = 3 if bgm else 2
+        fc.append(f"{mix_inputs}amix=inputs={n}:normalize=0:duration=first,"
+                  f"loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000,atrim=0:{total:.3f}[a]")
+    elif bgm:
+        # Native-dialogue episode with BGM: keep native audio full-scale and duck BGM against it
+        fc += ["[0:a]asplit=2[nat][sc0]",
+               f"[2:a]aresample=48000,aformat=channel_layouts=stereo,volume={ep.bgm_gain_db}dB,"
                f"atrim=0:{total:.3f}[bg0]",
-               "[bg0][sc1]sidechaincompress=threshold=0.03:ratio=8:attack=15:release=500[bg]"]
-        mix_inputs += "[bg]"
-    n = 3 if bgm else 2
-    fc.append(f"{mix_inputs}amix=inputs={n}:normalize=0:duration=first,"
-              f"loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000,atrim=0:{total:.3f}[a]")
+               "[bg0][sc0]sidechaincompress=threshold=0.03:ratio=6:attack=15:release=450[bg]",
+               "[nat][bg]amix=inputs=2:normalize=0:duration=first,"
+               f"loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000,atrim=0:{total:.3f}[a]"]
+    else:
+        fc.append(f"[0:a]loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000,atrim=0:{total:.3f}[a]")
     cmd += ["-filter_complex", ";".join(fc), "-map", "[v]", "-map", "[a]",
             "-c:v", spec.video_codec, "-preset", spec.preset, "-crf", str(spec.crf), "-pix_fmt", "yuv420p",
             "-profile:v", "high", "-r", str(spec.fps), "-c:a", "aac", "-b:a", spec.audio_bitrate,

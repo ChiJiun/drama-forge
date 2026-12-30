@@ -31,12 +31,20 @@ def avoid_list(negative: str) -> str:
     return re.sub(r"(^|[,;，、]\s*)no\s+", r"\1", negative.strip(), flags=re.I)
 
 
+ANGLE_SHIFT_RE = re.compile(
+    r"俯拍|仰拍|側拍|側後|過肩|反打|背後|肩後|top-?down|overhead|low\s*angle|high\s*angle|side\s*view|reverse",
+    re.I,
+)
+
+
 def build_prompt(project: Project, shot: Shot) -> str:
     b = project.bible
     loc = b.location(shot.location)
     parts = [f"Vertical 9:16 {SIZE_WORDS.get(shot.size, shot.size)}."]
     if shot.camera:
         parts.append(f"Camera: {shot.camera}.")
+    if shot.size in {"ELS", "OTS", "POV", "ECU", "CU"} or ANGLE_SHIFT_RE.search(shot.camera or ""):
+        parts.append("Frame strictly from the specified camera angle and perspective; adapt the 3D environment naturally instead of copying a flat frontal backdrop.")
     parts.append(f"Location: {loc.description}")
     for i, cid in enumerate(shot.characters, start=1):
         c = b.character(cid)
@@ -76,8 +84,15 @@ def build_request(project: Project, episode: int, shot: Shot, resolution: str) -
         refs.extend(c.ref_images)
         labels.extend([c.name] * len(c.ref_images))
     loc = b.location(shot.location)
-    refs.extend(loc.ref_images)
-    labels.extend([f"the location ({loc.name})"] * len(loc.ref_images))
+    plate_override = (shot.location_plate or "").strip()
+    if plate_override.lower() in {"none", "omit", "off"}:
+        loc_refs: list[str] = []
+    elif plate_override:
+        loc_refs = [plate_override]
+    else:
+        loc_refs = list(loc.ref_images)
+    refs.extend(loc_refs)
+    labels.extend([f"the location ({loc.name})"] * len(loc_refs))
     gen = shot.gen_seconds or shot.duration
     return VideoRequest(
         episode=episode,

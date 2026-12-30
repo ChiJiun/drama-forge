@@ -91,6 +91,9 @@ class Character:
     ref_images: list[str] = field(default_factory=list)  # paths relative to project
     voice: dict[str, Any] = field(default_factory=dict)  # {"provider":..,"voice":..,"style":..}
     show_face: bool = True
+    # Optional base character id (e.g. "c07") whose ref sheet locks the face when this
+    # entry is an outfit/age variant of the same person.
+    base_character: str | None = None
 
 
 @dataclass
@@ -168,6 +171,10 @@ class Shot:
     # The pipeline extracts that frame from the earlier shot's selected take and
     # uses it as first_frame, so action/lighting/wardrobe carry across the cut.
     continue_from: str | None = None
+    # Override the location's default plate for this shot: "none" omits the plate (useful
+    # for overhead/tight shots where a frontal plate locks the backdrop), or a relative path
+    # to an angle-specific plate (e.g. "refs/l01_topdown.png").
+    location_plate: str | None = None
     notes: str = ""
     # filled by the pipeline
     selected_take: str | None = None

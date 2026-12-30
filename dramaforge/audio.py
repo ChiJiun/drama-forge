@@ -128,19 +128,62 @@ def _ts(t: float) -> str:
 
 
 def wrap_cjk(text: str, width: int) -> str:
-    """Break long lines for a 1080-px-wide frame; prefer breaking after punctuation."""
+    """Break long lines for a 1080-px-wide frame: balance line lengths, prefer punctuation, avoid 1-2 char orphans."""
     text = text.strip()
     if len(text) <= width:
         return text
-    out, cur = [], ""
+    punct = "，。！？；、…"
+    no_start = punct + "」』）》〉】〕”’"
+    # First split into natural clauses at punctuation
+    clauses: list[str] = []
+    cur = ""
     for ch in text:
         cur += ch
-        if len(cur) >= width or (ch in "，。！？；、…" and len(cur) >= width * 0.6):
-            out.append(cur)
+        if ch in punct:
+            clauses.append(cur)
             cur = ""
     if cur:
-        out.append(cur)
-    return r"\N".join(out)
+        clauses.append(cur)
+
+    # Greedily pack clauses into lines, splitting any single overlong clause evenly
+    lines: list[str] = []
+    buf = ""
+    for cl in clauses:
+        if buf and len(buf) + len(cl) <= width:
+            buf += cl
+            continue
+        if buf:
+            lines.append(buf)
+            buf = ""
+        if len(cl) <= width:
+            buf = cl
+        else:
+            # Split an overlong clause into balanced chunks instead of leaving a 1-2 char orphan
+            n = (len(cl) + width - 1) // width
+            step = (len(cl) + n - 1) // n
+            idx = 0
+            while idx < len(cl):
+                end = min(len(cl), idx + step)
+                # Avoid starting the next line with punctuation or splitting ASCII words/digits
+                while end < len(cl) and (cl[end] in no_start or (cl[end - 1].isascii() and cl[end].isascii() and cl[end].isalnum())):
+                    end += 1
+                lines.append(cl[idx:end])
+                idx = end
+    if buf:
+        lines.append(buf)
+
+    # Rebalance last two lines if the final line is a tiny orphan (<=2 chars without punctuation)
+    if len(lines) >= 2 and len(lines[-1].rstrip(punct)) <= 2:
+        combined = lines[-2] + lines[-1]
+        if len(combined) <= width:
+            lines[-2:] = [combined]
+        else:
+            mid = (len(combined) + 1) // 2
+            while mid < len(combined) and combined[mid] in no_start:
+                mid += 1
+            if 0 < mid < len(combined):
+                lines[-2:] = [combined[:mid], combined[mid:]]
+    return r"\N".join(lines)
 
 
 def _esc(text: str) -> str:
