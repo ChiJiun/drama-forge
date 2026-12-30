@@ -601,3 +601,71 @@ def apply_upscales(project: Project) -> list[str]:
                       seconds=summary(target)["duration"], cost_usd=0.0)
         done.append(c["card"])
     return done
+
+
+TEMP_DOWNLOAD_EXT = {".crdownload", ".part", ".tmp", ".download"}
+
+
+def _has_growing_downloads(src_dir: Path, prev_sizes: dict[str, int]) -> tuple[bool, dict[str, int]]:
+    """Return (any_in_progress, current_sizes) so watch never grabs a half-written browser download."""
+    curr: dict[str, int] = {}
+    busy = False
+    for f in src_dir.iterdir():
+        if not f.is_file() or f.name.startswith("."):
+            continue
+        if f.suffix.lower() in TEMP_DOWNLOAD_EXT:
+            busy = True
+            continue
+        try:
+            sz = f.stat().st_size
+        except OSError:
+            continue
+        key = str(f.resolve())
+        curr[key] = sz
+        if key in prev_sizes and prev_sizes[key] != sz:
+            busy = True
+    return busy, curr
+
+
+def watch_ingest(
+    project: Project,
+    src_dir: Path,
+    *,
+    interval: float = 2.0,
+    timeout: float = 0.0,
+    once: bool = False,
+    tolerance: float = 1.6,
+    log=print,
+) -> IngestResult:
+    """Poll `src_dir` and automatically ingest finished Flow downloads into `handoff/inbox/`."""
+    if not src_dir.is_dir():
+        raise SchemaError(f"no such folder: {src_dir}")
+    total = IngestResult()
+    prev_sizes: dict[str, int] = {}
+    t0 = time.monotonic()
+    while True:
+        busy, prev_sizes = _has_growing_downloads(src_dir, prev_sizes)
+        if not busy:
+            r = ingest(project, src_dir, dry_run=False, tolerance=tolerance)
+            for fname, card in r.matched:
+                total.matched.append((fname, card))
+                log(f"  [watch] {fname}  ->  {card}")
+            if r.stopped:
+                total.stopped = r.stopped
+                log(f"  [watch] STOPPED: {r.stopped}")
+                break
+        left = [c for c in todo(load_cards(project)) if flow_wanted(project, c)]
+        if not left:
+            log("  [watch] all open Flow cards are matched!")
+            break
+        if once:
+            break
+        if timeout > 0 and (time.monotonic() - t0) >= timeout:
+            log(f"  [watch] timed out after {timeout:.0f}s ({len(left)} cards remaining)")
+            break
+        try:
+            time.sleep(max(0.1, interval))
+        except KeyboardInterrupt:
+            log(f"  [watch] stopped by user ({len(left)} cards remaining)")
+            break
+    return total

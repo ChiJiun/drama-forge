@@ -92,7 +92,10 @@ python -m dramaforge archive myshow             # 過程檔 zip
   - `providers/textcard.py`：新增 `系統/結算/HUD`、`識別/科技/名牌`（含加高識別頭與置中排版）樣式，並升級 `手機/通知` 為暗色鎖屏通知卡（含 `＋`/`－` 金額語意著色）。
   - `lint.py`：`validate` 新增品質護欄（字卡數量 `> 3` 或佔比 `> 12%` 警示、同場景連 4 鏡共用預設正面空景警示、含靜音字卡卻未設 BGM 警示、同後綴角色未綁 `base_character` 警示、自訂 `location_plate` 缺檔警示）。
   - `audio.py`：重寫 `wrap_cjk` 中文智慧斷行，依標點分句並平衡行寬，避免切詞與 1–2 字孤行。
-  - `assemble.py`：每個片段頭尾補 15ms 音訊淡入淡出消除切鏡爆音；修正純原生對白（無 VO 軌）被誤降 `-6dB` 且 BGM 無法對原生對白側鏈閃避的問題，並補齊 `aformat=channel_layouts=stereo` 相容 ffmpeg 5.1+。
+  - `assemble.py`：每個片段頭尾補 15ms 音訊淡入淡出消除切鏡爆音；修正純原生對白（無 VO 軌）被誤降 `-6dB` 且 BGM 無法對原生對白側鏈閃避的問題，並補齊 `aformat=channel_layouts=stereo` 相容 ffmpeg 5.1+；整合逐鏡 SFX 音效層（不隨對白壓低）與多段分場 BGM 切換。
+  - `sfx.py`：新增免外部素材的 8 種內建程序化音效（`preset:ding|chime|buzz|whoosh|impact|glitch|heartbeat|click`）與自訂音檔疊加（`Shot.sfx_cues`），以及分場 BGM 淡入淡出切換與戲劇停拍靜音（`Episode.bgm_segments`）。
+  - `flow_batch.py` / `cli.py`：新增 `dramaforge flow <proj> watch` 自動監看下載資料夾並跳過 `.crdownload`/寫入中暫存檔自動入庫；`--shots`、`--angles`、`--only` 同步支援 PowerShell 免引號陣列輸入。
+  - `qa.py` / `cli.py`：新增 `dramaforge qa <proj> -e 1 [--asr] [--vision] [--backend auto|heuristic|whisper|gemini] [--apply]`，離線即可用 ffmpeg 偵測原生對白無聲與尾音截斷，並可接本機 Whisper ASR 與 Gemini Vision 自動審片，搭配 `--apply` 自動退回不合格鏡頭。
   - `.claude/skills/`：同步更新 `short-drama-art`、`short-drama-storyboard`、`short-drama-review`，納入多角度場景、跨造型鎖臉、字卡配額、Match-Cut 軸線鎖定與原生對白聽審門檻。
 
 ## 5. 最大的痛點：檔案搬運

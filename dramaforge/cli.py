@@ -40,7 +40,8 @@ from .assemble import assemble_episode, check_spec, held_seconds
 from .audio import fit_durations
 from .board import build_board
 from .flow_batch import apply_upscales, cards_to_move, flow_status, ingest, load_cards, make_upscale_cards, move_cards, \
-    todo, upscaled
+    todo, upscaled, watch_ingest
+from .qa import qa_episode
 from .lint import lint_episode
 from .generate import committed_cost, existing_takes, generate_episode
 from .ledger import Ledger
@@ -61,6 +62,14 @@ from .script_import import import_script
 
 def _eps(project: Project, n: int | None) -> list[int]:
     return [n] if n else project.episodes()
+
+
+def _split_csv(val: str | list[str] | None) -> list[str]:
+    """Accept both comma-separated strings ('S01,S02') and PowerShell-split lists (['S01', 'S02'])."""
+    if not val:
+        return []
+    parts = [val] if isinstance(val, str) else list(val)
+    return [item.strip() for part in parts for item in part.split(",") if item.strip()]
 
 
 def cmd_init(a):
@@ -205,6 +214,12 @@ def cmd_flow(a):
         print(f"{len(r.matched)} matched" + (" (dry run, nothing copied)" if a.dry_run else
                                             "; `run` files them and goes on"))
         return
+    if a.action == "watch":
+        src_dir = Path(a.src).expanduser() if a.src else (Path.home() / "Downloads")
+        print(f"watching {src_dir} every {a.interval:g}s (Ctrl+C to stop)...")
+        r = watch_ingest(p, src_dir, interval=a.interval, timeout=a.timeout, once=a.once)
+        print(f"watch finished: {len(r.matched)} matched" + (f"; stopped: {r.stopped}" if r.stopped else ""))
+        return
     if filed := apply_upscales(p):
         print(f"{len(filed)} upscaled clips filed")
     if a.action == "upscale":
@@ -280,7 +295,8 @@ def cmd_refs(a):
                       prompt=prompt, refs=ref_images or [], output=out)
         print("  ", out.relative_to(p.root))
 
-    only = set(a.only.split(",")) if a.only else {x.id for x in [*p.bible.characters, *p.bible.locations]}
+    only_list = _split_csv(a.only)
+    only = set(only_list) if only_list else {x.id for x in [*p.bible.characters, *p.bible.locations]}
     if unknown := only - {x.id for x in [*p.bible.characters, *p.bible.locations]}:
         raise SchemaError(f"no such character or location id: {', '.join(sorted(unknown))}")
     for c in (c for c in p.bible.characters if c.id in only):
@@ -311,9 +327,9 @@ def cmd_refs(a):
         "topdown": "direct top-down bird's-eye overhead perspective looking straight down at the same location",
         "low": "dramatic low-angle upward perspective looking up across the same location",
     }
-    raw_angles = getattr(a, "angles", None) or ""
-    req_angles = list(ANGLE_PROMPTS) if raw_angles.strip().lower() == "all" else [
-        x.strip().lower() for x in raw_angles.split(",") if x.strip()
+    raw_angles = _split_csv(getattr(a, "angles", None))
+    req_angles = list(ANGLE_PROMPTS) if any(x.lower() == "all" for x in raw_angles) else [
+        x.lower() for x in raw_angles
     ]
     if bad_angles := [x for x in req_angles if x not in ANGLE_PROMPTS]:
         raise SchemaError(f"unknown location angle(s): {', '.join(bad_angles)} (choose from: {', '.join(ANGLE_PROMPTS)}, all)")
@@ -344,7 +360,7 @@ def cmd_gen(a):
         ep = p.load_episode(n)
         print(f"ep{n:02d}: generating @ {res}")
         go_on = generate_episode(p, ep, resolution=res, takes=a.takes or p.config.takes_per_shot,
-                                 only=a.shots.split(",") if a.shots else None, force=a.force, reload=True)
+                                 only=_split_csv(a.shots) or None, force=a.force, reload=True)
         pending = [s.id for s in ep.shots if not s.selected_take]
         print(f"  selected {len(ep.shots) - len(pending)}/{len(ep.shots)}"
               + (f"; waiting: {', '.join(pending)}" if pending else ""))
@@ -433,6 +449,33 @@ def cmd_review(a):
         for s, picture in zip(shots, pool.map(lambda s: sheet(p, ep, s), shots)):
             print(f"{s.id}  {picture}\n      {expected(p, s)}")
     print(f"{len(shots)} to look at; then: dramaforge review {p.root} -e {ep.number} SHOT pass|fail --note ...")
+
+
+def cmd_qa(a):
+    p = Project.load(a.project)
+    ep = p.load_episode(a.episode)
+    run_asr = a.asr or not a.vision
+    results = qa_episode(
+        p, ep,
+        only=_split_csv(a.shots) or None,
+        run_asr=run_asr,
+        run_vision=a.vision,
+        backend=a.backend,
+        apply=a.apply,
+        min_asr_sim=a.min_sim,
+    )
+    failed = 0
+    for r in results:
+        status = "PASS" if r.passed else "FAIL"
+        detail = "; ".join(r.issues) if r.issues else "ok"
+        extra = f" | asr={r.transcript!r}" if r.transcript else ""
+        print(f"  {r.shot_id:5} {status:4} score={r.score:.2f}  {detail}{extra}")
+        if not r.passed:
+            failed += 1
+    print(f"ep{ep.number:02d} QA: {len(results) - failed}/{len(results)} passed"
+          + (" (applied to review state)" if a.apply else " (dry run; add --apply to record verdicts)"))
+    if failed:
+        sys.exit(1)
 
 
 def cmd_run(a):
@@ -541,12 +584,14 @@ def main(argv: list[str] | None = None) -> None:
     sp = add("fit", cmd_fit, ep_required=True); sp.add_argument("--apply", action="store_true")
     add("board", cmd_board, ep=True)
     sp = add("flow", cmd_flow, ep=True)
-    sp.add_argument("action", nargs="?", choices=["status", "ingest", "upscale"], default="status")
+    sp.add_argument("action", nargs="?", choices=["status", "ingest", "upscale", "watch"], default="status")
     sp.add_argument("--from", dest="src"); sp.add_argument("--dry-run", action="store_true")
+    sp.add_argument("--interval", type=float, default=2.0); sp.add_argument("--timeout", type=float, default=0.0)
+    sp.add_argument("--once", action="store_true")
     sp = add("plan", cmd_plan, ep=True); sp.add_argument("--final", action="store_true"); sp.add_argument("-v", "--verbose", action="store_true")
-    sp = add("refs", cmd_refs); sp.add_argument("--force", action="store_true"); sp.add_argument("--only", metavar="c01,l01"); sp.add_argument("--angles", metavar="side,topdown,low|all")
+    sp = add("refs", cmd_refs); sp.add_argument("--force", action="store_true"); sp.add_argument("--only", nargs="+", metavar="c01,l01"); sp.add_argument("--angles", nargs="+", metavar="side,topdown,low|all")
     sp = add("gen", cmd_gen, ep=True)
-    sp.add_argument("--shots"); sp.add_argument("--takes", type=int)
+    sp.add_argument("--shots", nargs="+"); sp.add_argument("--takes", type=int)
     sp.add_argument("--final", action="store_true"); sp.add_argument("--force", action="store_true")
     add("takes", cmd_takes, ep_required=True)
     sp = add("select", cmd_select, ep_required=True)
@@ -554,6 +599,11 @@ def main(argv: list[str] | None = None) -> None:
     sp = add("build", cmd_build, ep=True); sp.add_argument("--fontsdir"); sp.add_argument("--force", action="store_true")
     sp = sub.add_parser("check"); sp.add_argument("file"); sp.add_argument("project", nargs="?"); sp.set_defaults(fn=cmd_check)
     add("ledger", cmd_ledger)
+    sp = add("qa", cmd_qa, ep_required=True)
+    sp.add_argument("--asr", action="store_true"); sp.add_argument("--vision", action="store_true")
+    sp.add_argument("--backend", choices=["auto", "heuristic", "whisper", "gemini"], default="auto")
+    sp.add_argument("--shots", nargs="+"); sp.add_argument("--min-sim", type=float, default=0.65)
+    sp.add_argument("--apply", action="store_true")
     add("poc", cmd_poc, ep=True)
     add("next", cmd_next, ep=True)
     add("archive", cmd_archive)

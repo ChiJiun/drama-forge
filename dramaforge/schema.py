@@ -154,6 +154,25 @@ class Line:
 
 
 @dataclass
+class SfxCue:
+    """One post-production sound effect overlaid on a shot."""
+    sound: str  # "preset:ding" | "preset:buzz" | ... or relative path to audio file
+    start: float = 0.0  # seconds from the start of the shot
+    gain_db: float = -6.0
+
+
+@dataclass
+class BgmSegment:
+    """One BGM section spanning a contiguous range of shots (use file='silence' for a drop)."""
+    file: str  # relative audio path, or "silence" for a dramatic music stop
+    start_shot: str  # shot id where this segment begins
+    end_shot: str | None = None  # inclusive end shot id (None = until next segment / episode end)
+    gain_db: float | None = None  # None = inherit Episode.bgm_gain_db
+    fade_in: float = 0.6
+    fade_out: float = 0.8
+
+
+@dataclass
 class Shot:
     id: str  # e.g. "S03"
     duration: float  # seconds this shot occupies in the edit
@@ -168,6 +187,7 @@ class Shot:
     last_frame: str | None = None
     lines: list[Line] = field(default_factory=list)
     sfx: str = ""  # ambience / sound cue for the video model
+    sfx_cues: list[SfxCue] = field(default_factory=list)  # post-production overlaid SFX
     keep_native_audio: bool = True  # mix the model's ambience under VO
     provider: str | None = None  # pin a provider for this shot
     # Continuity: start this shot from the frame where `continue_from` is cut.
@@ -187,7 +207,8 @@ class Shot:
     def from_dict(d: dict[str, Any]) -> "Shot":
         d = dict(d)
         lines = [Line(**ln) for ln in d.pop("lines", [])]
-        return Shot(lines=lines, **d)
+        sfx_cues = [SfxCue(**c) for c in d.pop("sfx_cues", [])]
+        return Shot(lines=lines, sfx_cues=sfx_cues, **d)
 
 
 @dataclass
@@ -197,6 +218,7 @@ class Episode:
     shots: list[Shot]
     bgm: str | None = None  # path to a licensed / AI music file
     bgm_gain_db: float = -18.0
+    bgm_segments: list[BgmSegment] = field(default_factory=list)  # optional multi-scene BGM switches
 
     @property
     def duration(self) -> float:
@@ -210,6 +232,7 @@ class Episode:
             shots=[Shot.from_dict(s) for s in d["shots"]],
             bgm=d.get("bgm"),
             bgm_gain_db=d.get("bgm_gain_db", -18.0),
+            bgm_segments=[BgmSegment(**seg) for seg in d.get("bgm_segments", [])],
         )
 
 
@@ -275,6 +298,20 @@ def validate_episode(ep: Episode, bible: Bible, spec: OutputSpec) -> list[str]:
                     bible.character(ln.speaker)
                 except SchemaError as e:
                     problems.append(f"{where}: {e}")
+        for cue in s.sfx_cues:
+            if not cue.sound.strip():
+                problems.append(f"{where}: sfx_cue sound must not be empty")
+            if cue.start < 0 or cue.start >= s.duration:
+                problems.append(f"{where}: sfx_cue start {cue.start} outside shot")
+    ids = [x.id for x in ep.shots]
+    for seg in ep.bgm_segments:
+        if seg.start_shot not in ids:
+            problems.append(f"ep{ep.number:02d}: bgm_segment start_shot {seg.start_shot!r} not in episode")
+        elif seg.end_shot is not None:
+            if seg.end_shot not in ids:
+                problems.append(f"ep{ep.number:02d}: bgm_segment end_shot {seg.end_shot!r} not in episode")
+            elif ids.index(seg.end_shot) < ids.index(seg.start_shot):
+                problems.append(f"ep{ep.number:02d}: bgm_segment end_shot {seg.end_shot!r} before start_shot {seg.start_shot!r}")
     d = ep.duration
     if not (spec.min_seconds <= d <= spec.max_seconds):
         problems.append(

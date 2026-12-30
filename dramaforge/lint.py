@@ -4,6 +4,7 @@ from __future__ import annotations
 from .audio import READ_RATE
 from .project import Project
 from .schema import Episode
+from .sfx import SFX_PRESETS, is_preset, preset_name
 
 # Gemini Omni Flash 1.2 (and Flow): up to 3 reference images per character, 2 characters.
 OMNI_MAX_CHARS, OMNI_MAX_PER_CHAR = 2, 3
@@ -45,6 +46,12 @@ def lint_episode(project: Project, ep: Episode) -> list[str]:
         for f in (s.first_frame, s.last_frame):
             if f and not project.resolve(f).exists():
                 warn.append(f"{where}: frame image missing: {f}")
+        for cue in s.sfx_cues:
+            if is_preset(cue.sound):
+                if preset_name(cue.sound) not in SFX_PRESETS:
+                    warn.append(f"{where}: unknown SFX preset {cue.sound!r} (available: {', '.join(sorted(SFX_PRESETS))})")
+            elif not project.resolve(cue.sound).exists():
+                warn.append(f"{where}: SFX audio file missing: {cue.sound}")
         plate = (s.location_plate or "").strip()
         if plate and plate.lower() not in {"none", "omit", "off"} and not project.resolve(plate).exists():
             warn.append(f"{where}: location_plate missing: {plate} (run `refs --angles ...` or fix the path)")
@@ -89,10 +96,14 @@ def lint_episode(project: Project, ep: Episode) -> list[str]:
             warn.append(f"ep{ep.number:02d}: {len(still_shots)} textcard shots ({still_sec:.1f}s / "
                         f"{(still_sec / max(ep.duration, 1e-6)) * 100:.0f}% of episode) exceed the pacing budget "
                         f"(<= {MAX_STILL_COUNT} cards and <= {int(MAX_STILL_RATIO * 100)}%)")
-        if not ep.bgm:
+        if not ep.bgm and not ep.bgm_segments:
             warn.append(f"ep{ep.number:02d}: has {len(still_shots)} silent textcard shot(s) with no `bgm`; "
                         "add a licensed BGM track to avoid dead-air drops on cuts")
 
+    for seg in ep.bgm_segments:
+        f = (seg.file or "").strip()
+        if f and f.lower() not in {"silence", "none", "off"} and not project.resolve(f).exists():
+            warn.append(f"ep{ep.number:02d}: bgm_segment file missing: {seg.file}")
     if set(project.config.tts_providers) <= {"mock"} and any(ln.mode == "vo" for s in ep.shots for ln in s.lines):
         warn.append(f"ep{ep.number:02d}: voice-over lines, but no voice service is set (tts_providers is only 'mock', "
                     "a test sound)")

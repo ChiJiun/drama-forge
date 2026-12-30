@@ -14,6 +14,7 @@ from .ledger import Ledger
 from .media import MediaError, letterbox, require_ffmpeg, summary
 from .project import Project
 from .schema import Episode, OutputSpec
+from .sfx import build_bgm_track, build_sfx_track
 
 
 def _run(cmd: list[str], cwd: Path | None = None) -> None:
@@ -121,39 +122,67 @@ def assemble_episode(project: Project, ep: Episode, *, fontsdir: str | None = No
     ass = write_ass(cues, spec, bdir / "subs.ass")
     write_srt(cues, bdir / "subs.srt")
 
-    # 4) final mix + burn-in, one encode
+    # 4) optional SFX layer + single or multi-segment BGM, then final mix + burn-in
     out = project.p("out", f"ep{ep.number:02d}_final.mp4")
-    bgm = project.resolve(ep.bgm)
+    sfx_wav = build_sfx_track(project, ep, total, bdir)
+    bgm_info = build_bgm_track(project, ep, total, bdir)
     cmd = ["ffmpeg", "-y", "-loglevel", "error", "-i", picture.name, "-i", vo.name]
-    if bgm:
-        cmd += ["-stream_loop", "-1", "-i", str(bgm)]
+    next_idx = 2
+    bgm_idx: int | None = None
+    bgm_premixed = False
+    if bgm_info is not None:
+        bgm_path, bgm_premixed = bgm_info
+        if not bgm_premixed:
+            cmd += ["-stream_loop", "-1"]
+        cmd += ["-i", str(bgm_path)]
+        bgm_idx = next_idx
+        next_idx += 1
+    sfx_idx: int | None = None
+    if sfx_wav is not None:
+        cmd += ["-i", str(sfx_wav)]
+        sfx_idx = next_idx
+        next_idx += 1
+
     sub_filter = f"ass={ass.name}" + (f":fontsdir={fontsdir}" if fontsdir else "")
     has_vo = any(c.audio is not None for c in cues)
     fc = [f"[0:v]{sub_filter}[v]"]
+    mix_labels: list[str] = []
+
     if has_vo:
-        split = 3 if bgm else 2
+        split = 3 if bgm_idx is not None else 2
         fc += [f"[1:a]asplit={split}[vo]" + "".join(f"[sc{i}]" for i in range(split - 1)),
                "[0:a]volume=-6dB[nat0]",
                "[nat0][sc0]sidechaincompress=threshold=0.03:ratio=6:attack=15:release=350[nat]"]
-        mix_inputs = "[vo][nat]"
-        if bgm:
-            fc += [f"[2:a]aresample=48000,aformat=channel_layouts=stereo,volume={ep.bgm_gain_db}dB,"
+        mix_labels += ["[vo]", "[nat]"]
+        if bgm_idx is not None:
+            gain_part = "" if bgm_premixed else f",volume={ep.bgm_gain_db}dB"
+            fc += [f"[{bgm_idx}:a]aresample=48000,aformat=channel_layouts=stereo{gain_part},"
                    f"atrim=0:{total:.3f}[bg0]",
                    "[bg0][sc1]sidechaincompress=threshold=0.03:ratio=8:attack=15:release=500[bg]"]
-            mix_inputs += "[bg]"
-        n = 3 if bgm else 2
-        fc.append(f"{mix_inputs}amix=inputs={n}:normalize=0:duration=first,"
-                  f"loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000,atrim=0:{total:.3f}[a]")
-    elif bgm:
+            mix_labels.append("[bg]")
+    elif bgm_idx is not None:
         # Native-dialogue episode with BGM: keep native audio full-scale and duck BGM against it
+        gain_part = "" if bgm_premixed else f",volume={ep.bgm_gain_db}dB"
         fc += ["[0:a]asplit=2[nat][sc0]",
-               f"[2:a]aresample=48000,aformat=channel_layouts=stereo,volume={ep.bgm_gain_db}dB,"
+               f"[{bgm_idx}:a]aresample=48000,aformat=channel_layouts=stereo{gain_part},"
                f"atrim=0:{total:.3f}[bg0]",
-               "[bg0][sc0]sidechaincompress=threshold=0.03:ratio=6:attack=15:release=450[bg]",
-               "[nat][bg]amix=inputs=2:normalize=0:duration=first,"
-               f"loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000,atrim=0:{total:.3f}[a]"]
+               "[bg0][sc0]sidechaincompress=threshold=0.03:ratio=6:attack=15:release=450[bg]"]
+        mix_labels += ["[nat]", "[bg]"]
     else:
-        fc.append(f"[0:a]aformat=channel_layouts=stereo,loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000,aformat=channel_layouts=stereo,atrim=0:{total:.3f}[a]")
+        fc.append("[0:a]aformat=channel_layouts=stereo[nat]")
+        mix_labels.append("[nat]")
+
+    if sfx_idx is not None:
+        fc.append(f"[{sfx_idx}:a]aresample=48000,aformat=channel_layouts=stereo,atrim=0:{total:.3f}[sfx]")
+        mix_labels.append("[sfx]")
+
+    if len(mix_labels) == 1:
+        fc.append(f"{mix_labels[0]}aformat=channel_layouts=stereo,loudnorm=I=-16:TP=-1.5:LRA=11,"
+                  f"aresample=48000,aformat=channel_layouts=stereo,atrim=0:{total:.3f}[a]")
+    else:
+        fc.append(f"{''.join(mix_labels)}amix=inputs={len(mix_labels)}:normalize=0:duration=first,"
+                  f"aformat=channel_layouts=stereo,loudnorm=I=-16:TP=-1.5:LRA=11,"
+                  f"aresample=48000,aformat=channel_layouts=stereo,atrim=0:{total:.3f}[a]")
     cmd += ["-filter_complex", ";".join(fc), "-map", "[v]", "-map", "[a]",
             "-c:v", spec.video_codec, "-preset", spec.preset, "-crf", str(spec.crf), "-pix_fmt", "yuv420p",
             "-profile:v", "high", "-r", str(spec.fps), "-c:a", "aac", "-b:a", spec.audio_bitrate,
