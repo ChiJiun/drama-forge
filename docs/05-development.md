@@ -111,6 +111,7 @@ python -m dramaforge archive myshow             # 過程檔 zip
     - 新增 `dramaforge animatic PROJECT -e N [--hd] [--no-audio]`：0 點數產出 9:16 有聲動態分鏡片（無圖自動繪製構圖安全區草圖、有首影格自動 `zoompan` 模擬運鏡、隔離快取試唸全部 `native`＋`vo` 台詞並混入底噪／SFX／BGM 與字幕）。
     - 升級 `board.py`：白話中文景別字典、無圖內嵌 9:16 SVG 構圖線稿與字幕安全區、頂部 90 秒節奏條＋BGM 段落條、`env_motion` 與 `spoken_text` 狀態顯示。
     - 新增 `.claude/skills/short-drama-storyboard/references/visual-recipes.md`（12 套新手白話鏡頭配方），並同步更新 6 個 `short-drama-*` skill 與劇本範本；新增 `tests/test_previs_and_living_bg.py` 覆蓋驗證。
+    - **模組六：劇本連貫性與 90 秒結構約束**：`short-drama-write` 加入 90 秒空間／跳時硬預算、3 集初審改編指引與陌生觀眾「盲看五問」；`short-drama-review` 將未點名資訊斷鏈、單集過載碎剪與跨集脫節列為必修／重要門檻；`templates/script-writer.md` 新增「承接上場／推往下場」欄；`lint.py` 新增單集 `> 4` 場景、`> 3` 同角色造型變體與字卡人名未鋪墊預警。
 
 ## 5. 最大的痛點：檔案搬運
 

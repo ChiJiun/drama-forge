@@ -180,6 +180,43 @@ class PrevisAndLivingBgTest(unittest.TestCase):
         self.assertFalse(any(p.audio_dir(1).glob("*.wav")))
         self.assertFalse(p.p("log", "ledger.jsonl").exists())
 
+    def test_narrative_continuity_lint_guardrails(self):
+        locs = [Location(id=f"l0{i}", name=f"場{i}", description=f"loc {i}") for i in range(1, 6)]
+        cfg = ProjectConfig(title="Continuity Test", video_providers=["mock"], image_providers=["mock"], tts_providers=["mock"])
+        bible = Bible(
+            style="cinematic 9:16",
+            characters=[
+                Character(id="c01", name="陳志哲", description="25yo man", voice={"provider": "edge-tts", "voice": "zh-TW-YunJheNeural"}),
+                Character(id="c02", name="少年志哲", description="16yo boy", base_character="c01", voice={"provider": "edge-tts", "voice": "zh-TW-YunJheNeural"}),
+                Character(id="c03", name="廠服志哲", description="fab suit", base_character="c01", voice={"provider": "edge-tts", "voice": "zh-TW-YunJheNeural"}),
+                Character(id="c04", name="西裝志哲", description="suit", base_character="c01", voice={"provider": "edge-tts", "voice": "zh-TW-YunJheNeural"}),
+            ],
+            locations=locs,
+        )
+        shots = [
+            Shot(id="S01", duration=4.0, size="MS", kind="ref2v", location="l01", characters=["c01"], action="walks"),
+            Shot(id="S02", duration=4.0, size="MS", kind="ref2v", location="l02", characters=["c02"], action="walks"),
+            Shot(id="S03", duration=4.0, size="MS", kind="ref2v", location="l03", characters=["c03"], action="walks"),
+            Shot(id="S04", duration=4.0, size="MS", kind="ref2v", location="l04", characters=["c04"], action="walks"),
+            Shot(id="S05", duration=4.0, size="INSERT", kind="still", location="l05", action="card", notes="TEXT T1 [識別/科技] 員工：陳志哲"),
+        ]
+        ep = Episode(number=1, title="Overloaded", shots=shots)
+        p = Project.init(self.tmp / "cont", cfg.title)
+        p.p("project.json").write_text(to_json(cfg), encoding="utf-8")
+        p.p("bible.json").write_text(to_json(bible), encoding="utf-8")
+        p = Project.load(self.tmp / "cont")
+        p.save_episode(ep)
+
+        warns = "\n".join(lint_episode(p, ep))
+        self.assertIn("5 distinct locations", warns)
+        self.assertIn("4 outfit/age variants", warns)
+        self.assertIn("textcard mentions character name '陳志哲'", warns)
+
+        # Introducing the name in earlier dialogue clears the cold-viewer textcard warning
+        ep.shots[0].lines = [Line(speaker="c01", text="陳志哲，輪到你了。", mode="native")]
+        warns2 = "\n".join(lint_episode(p, ep))
+        self.assertNotIn("textcard mentions character name '陳志哲'", warns2)
+
 
 if __name__ == "__main__":
     unittest.main()

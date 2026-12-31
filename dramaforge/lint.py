@@ -214,4 +214,50 @@ def lint_episode(project: Project, ep: Episode) -> list[str]:
             warn.append(f"spec: both lut_file and color_grade ({spec.color_grade!r}) set; lut_file takes precedence")
     if abs(ep.duration - spec.target_seconds) > 6:
         warn.append(f"ep{ep.number:02d}: {ep.duration:.1f}s is far from the {spec.target_seconds}s target")
+
+    # Narrative continuity & 90s structure guardrails (Module 6)
+    used_locs = {s.location for s in ep.shots if s.location}
+    if len(used_locs) > 4:
+        warn.append(
+            f"ep{ep.number:02d}: uses {len(used_locs)} distinct locations in one 90s episode "
+            "(> 4 risks fragmented montage; consolidate to <= 3 core locations)"
+        )
+
+    used_char_ids: set[str] = set()
+    for s in ep.shots:
+        used_char_ids.update(s.characters)
+        for ln in s.lines:
+            if ln.speaker:
+                used_char_ids.add(ln.speaker)
+    variants_by_base: dict[str, set[str]] = {}
+    for cid in used_char_ids:
+        ch = b.character(cid)
+        if ch:
+            base_id = ch.base_character or ch.id
+            variants_by_base.setdefault(base_id, set()).add(ch.id)
+    for base_id, variants in sorted(variants_by_base.items()):
+        if len(variants) > 3:
+            warn.append(
+                f"ep{ep.number:02d}: character '{base_id}' has {len(variants)} outfit/age variants "
+                f"({', '.join(sorted(variants))}) -> > 3 variants in 90s risks viewer confusion"
+            )
+
+    char_names = [(c.id, (c.name or "").strip()) for c in b.characters if len((c.name or "").strip()) >= 2]
+    prior_text_parts: list[str] = []
+    for s in ep.shots:
+        prior_blob = "\n".join(prior_text_parts)
+        if s.kind == "still" and (s.notes or "").strip():
+            for _cid, cname in char_names:
+                if cname in s.notes and cname not in prior_blob:
+                    warn.append(
+                        f"ep{ep.number:02d}/{s.id}: textcard mentions character name '{cname}' "
+                        "before any earlier dialogue or textcard introduced it -> cold viewers may not connect the name"
+                    )
+            prior_text_parts.append(s.notes)
+        for ln in s.lines:
+            if ln.text:
+                prior_text_parts.append(ln.text)
+            if ln.spoken_text:
+                prior_text_parts.append(ln.spoken_text)
+
     return warn
