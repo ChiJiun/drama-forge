@@ -229,9 +229,10 @@ def lint_episode(project: Project, ep: Episode) -> list[str]:
         for ln in s.lines:
             if ln.speaker:
                 used_char_ids.add(ln.speaker)
+    char_by_id = {c.id: c for c in b.characters}
     variants_by_base: dict[str, set[str]] = {}
     for cid in used_char_ids:
-        ch = b.character(cid)
+        ch = char_by_id.get(cid)
         if ch:
             base_id = ch.base_character or ch.id
             variants_by_base.setdefault(base_id, set()).add(ch.id)
