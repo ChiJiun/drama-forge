@@ -21,7 +21,8 @@ _SFX_OBJECT_RE = re.compile(
 )
 _POLYPHONE_WORDS = (
     "重抽", "重新", "重複", "重來", "行家", "銀行", "長大", "便宜",
-    "還錢", "還沒", "主角", "樂趣", "音樂", "調班", "發覺", "難道", "得要", "朝著",
+    "還錢", "還沒", "還給", "主角", "樂趣", "音樂", "樂得", "調班", "調職",
+    "發覺", "難道", "得要", "朝著", "差點", "黏得住", "特價", "倒數", "倒影",
 )
 _PROP_SCREEN_RE = re.compile(r"\b(phone|smartphone|screen|laptop|sign)\b|手機|螢幕|筆電|招牌", re.I)
 _PROP_SAFE_RE = re.compile(r"\b(blank|unbranded|no\s+logo|no\s+text|no\s+ui)\b|無文字|無標誌|空白", re.I)
@@ -148,7 +149,8 @@ def lint_episode(project: Project, ep: Episode) -> list[str]:
                     hit_poly = [w for w in _POLYPHONE_WORDS if w in ln.text]
                     if hit_poly:
                         warn.append(f"{where}: line '{ln.text[:12]}…' contains polyphone word(s) "
-                                    f"{', '.join(hit_poly)} without `spoken_text` -> verify pronunciation or set `spoken_text`")
+                                    f"{', '.join(hit_poly)} without `spoken_text` -> set `spoken_text` with "
+                                    "single-reading homophonic typos (e.g. 重抽->蟲抽, 還沒->孩沒) while keeping `text` accurate")
         # 2V pre-flight guardrails (0-credit static checks)
         loc = loc_by_id.get(s.location)
         raw_env = s.env_motion if s.env_motion is not None else (loc.env_motion if loc else "")

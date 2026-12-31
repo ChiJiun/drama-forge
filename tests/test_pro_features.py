@@ -304,13 +304,13 @@ class ProFeaturesTest(unittest.TestCase):
             resolution="720p",
             action="Azhe freezes and looks up sharply.",
             location="l01", characters=["c01"],
-            lines=[Line(speaker="c01", text="我可以重抽嗎？", spoken_text="我可以，從抽嗎？", start=0.2, mode="native")],
+            lines=[Line(speaker="c01", text="我可以重抽嗎？", spoken_text="我可以，蟲抽嗎？", start=0.2, mode="native")],
         )
         s_vo = Shot(
             id="S02", duration=4.0, size="MS", kind="ref2v",
             action="Empty hallway.",
             location="l01", characters=[],
-            lines=[Line(speaker="c01", text="編號98號重抽", spoken_text="編號九十八號，從抽", start=0.2, mode="vo")],
+            lines=[Line(speaker="c01", text="編號98號重抽", spoken_text="編號九十八號，蟲抽", start=0.2, mode="vo")],
         )
         ep = Episode(number=1, title="精品工作流測試", shots=[s_hero, s_vo])
         self.proj.save_episode(ep)
@@ -318,7 +318,7 @@ class ProFeaturesTest(unittest.TestCase):
 
         # 1. spoken_text goes to native video prompt (not raw text), and i2v with first_frame omits turnaround sheets
         prompt = build_prompt(self.proj, ep.shots[0])
-        self.assertIn("我可以，從抽嗎？", prompt)
+        self.assertIn("我可以，蟲抽嗎？", prompt)
         self.assertNotIn("我可以重抽嗎？", prompt)
         self.assertIn("Animate smoothly from the provided first frame", prompt)
         self.assertIn("Clear natural lip-sync", prompt)
@@ -338,7 +338,7 @@ class ProFeaturesTest(unittest.TestCase):
         vo_cue = next(c for c in cues if c.shot == "S02")
         self.assertEqual(vo_cue.text, "編號98號重抽")
         meta = (self.proj.audio_dir(1) / "S02_L01.txt").read_text(encoding="utf-8")
-        self.assertIn("編號九十八號，從抽", meta)
+        self.assertIn("編號九十八號，蟲抽", meta)
 
     def test_lock_tokens_prompt_and_video_defect_qa(self):
         from dramaforge.media import run as run_ff
@@ -349,14 +349,14 @@ class ProFeaturesTest(unittest.TestCase):
         shot = Shot(
             id="S01", duration=2.5, size="MCU", action="阿哲微笑僵住，眼神往旁邊飄",
             location="l01", characters=["c01"],
-            lines=[Line(speaker="c01", text="我可以重抽嗎？", spoken_text="我可以，從抽嗎？", start=0.2, mode="native")],
+            lines=[Line(speaker="c01", text="我可以重抽嗎？", spoken_text="我可以，蟲抽嗎？", start=0.2, mode="native")],
         )
         prompt = build_prompt(self.proj, shot)
         self.assertIn("Continuity locks: 左耳銀色耳釘, 深灰藍外套", prompt)
         self.assertIn("NO BGM", prompt)
         self.assertIn("non-speaking characters keep mouths closed", prompt)
         self.assertIn("matte natural skin without plastic sheen", prompt)
-        self.assertIn("我可以，從抽嗎？", prompt)
+        self.assertIn("我可以，蟲抽嗎？", prompt)
 
         black_clip = self.proj.p("takes", "ep01", "S01", "t_black.mp4")
         black_clip.parent.mkdir(parents=True, exist_ok=True)

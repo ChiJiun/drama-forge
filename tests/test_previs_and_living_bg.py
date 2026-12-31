@@ -127,7 +127,7 @@ class PrevisAndLivingBgTest(unittest.TestCase):
             Shot(id="S01", duration=4.0, size="MCU", kind="i2v", location="l02", characters=["c01"],
                  camera="static 85mm", action="Azhe looks up holding an unbranded matte black phone, blank screen, no logo, no UI.",
                  sfx="soft crystalline shimmer",
-                 lines=[Line(speaker="c01", text="我可以重抽嗎？", spoken_text="我可以，從抽嗎？", mode="native")]),
+                 lines=[Line(speaker="c01", text="我可以重抽嗎？", spoken_text="我可以，蟲抽嗎？", mode="native")]),
         ]
         p_clean, ep_clean = _make_project(self.tmp / "clean", locations=[loc_with_env], shots=clean_shots)
         clean_warns = "\n".join(lint_episode(p_clean, ep_clean))
@@ -150,7 +150,7 @@ class PrevisAndLivingBgTest(unittest.TestCase):
         shots = [
             Shot(id="S01", duration=3.0, size="MCU", kind="ref2v", location="l01", characters=["c01"],
                  camera="slow push-in", resolution="720p", action="Azhe glances up.",
-                 lines=[Line(speaker="c01", text="我可以重抽嗎？", spoken_text="我可以，從抽嗎？", mode="native")]),
+                 lines=[Line(speaker="c01", text="我可以重抽嗎？", spoken_text="我可以，蟲抽嗎？", mode="native")]),
             Shot(id="S02", duration=3.0, size="MS", kind="i2v", first_frame="refs/s02.png",
                  location="l01", characters=["c01", "c02"], camera="pull-back",
                  action="Both turn toward the door.",
@@ -167,7 +167,7 @@ class PrevisAndLivingBgTest(unittest.TestCase):
         self.assertIn('class="pbar"', html_text)
         self.assertIn("720p Hero", html_text)
         self.assertIn("動態背景：soft ceiling light flicker", html_text)
-        self.assertIn("發音引導：我可以，從抽嗎？", html_text)
+        self.assertIn("發音引導：我可以，蟲抽嗎？", html_text)
 
         out_mp4 = build_animatic(p, ep, voice_preview=True, width=360, height=640, log=lambda *_: None)
         self.assertTrue(out_mp4.exists())
