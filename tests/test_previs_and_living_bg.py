@@ -156,7 +156,7 @@ class PrevisAndLivingBgTest(unittest.TestCase):
                  action="Both turn toward the door.",
                  lines=[Line(speaker="narrator", text="系統已經開始倒數。", mode="vo")]),
             Shot(id="S03", duration=3.0, size="INSERT", kind="still", location="l01",
-                 action="System card", notes="系統結算：剩餘三秒"),
+                 action="System card", notes="TEXT T1 [系統/結算] 系統結算：剩餘三秒"),
         ]
         p, ep = _make_project(self.tmp, locations=[loc], shots=shots)
 

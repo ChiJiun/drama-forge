@@ -261,15 +261,24 @@ def build_animatic(project: Project, ep: Episode, *, voice_preview: bool = True,
         clip = adir / f"{idx:03d}_{s.id}.mov"
         if s.kind == "still":
             raw_card = adir / f"{idx:03d}_{s.id}_card.mp4"
-            card_provider.generate(
-                VideoRequest(episode=ep.number, shot_id=s.id, prompt=s.notes, seconds=s.duration,
-                             aspect_ratio="9:16", resolution=f"{height}p", kind="still"),
-                raw_card,
-            )
-            vf = f"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},fps={fps},setsar=1,format=yuv420p"
-            _run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(raw_card),
-                  "-t", f"{s.duration:.3f}", "-vf", vf,
-                  "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-r", str(fps), "-an", str(clip)])
+            try:
+                card_provider.generate(
+                    VideoRequest(episode=ep.number, shot_id=s.id, prompt=s.notes, seconds=s.duration,
+                                 aspect_ratio="9:16", resolution=f"{height}p", kind="still",
+                                 first_frame=str(project.resolve(s.first_frame)) if s.first_frame else None),
+                    raw_card,
+                )
+                vf = f"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},fps={fps},setsar=1,format=yuv420p"
+                _run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(raw_card),
+                      "-t", f"{s.duration:.3f}", "-vf", vf,
+                      "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-r", str(fps), "-an", str(clip)])
+            except ProviderError as e:
+                log(f"  animatic still fallback {s.id}: {e}")
+                src_img = _render_sketch_card(project, s, adir / f"{idx:03d}_{s.id}_sketch.png", width, height)
+                vf = f"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},fps={fps},setsar=1,format=yuv420p"
+                _run(["ffmpeg", "-y", "-loglevel", "error", "-loop", "1", "-i", str(src_img),
+                      "-t", f"{s.duration:.3f}", "-vf", vf,
+                      "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-r", str(fps), "-an", str(clip)])
         else:
             if s.first_frame and project.resolve(s.first_frame).exists():
                 src_img = project.resolve(s.first_frame)
