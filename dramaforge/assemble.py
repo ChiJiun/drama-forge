@@ -6,6 +6,7 @@ Traditional Chinese subtitles burned into the picture.
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -90,17 +91,12 @@ def build_vo_track(cues, total: float, dst: Path) -> Path:
     return dst
 
 
-def _ffmpeg_filter_path(path: Path) -> str:
-    """Escape a file path for ffmpeg filtergraph arguments (handles Windows drive colons)."""
-    return path.resolve().as_posix().replace(":", r"\:").replace("'", r"\'")
-
-
 def build_native_audio_track(project: Project, ep: Episode, total: float, bdir: Path) -> Path | None:
-    """Build an overlapping native-audio track when any shot uses `l_cut > 0`."""
+    """Build an overlapping 32-bit float native-audio track when any shot uses `l_cut > 0`."""
     if not any(s.l_cut > 0 and s.keep_native_audio for s in ep.shots):
         return None
     offs = shot_offsets(ep)
-    items: list[tuple[float, Path, float, float, float]] = []  # (at, src, trim_start, dur, fade_out)
+    items: list[tuple[float, Path, float, float, float, float]] = []  # (at, src, trim_start, dur, fi, fo)
     for s in ep.shots:
         if not s.keep_native_audio or not s.selected_take:
             continue
@@ -108,23 +104,34 @@ def build_native_audio_track(project: Project, ep: Episode, total: float, bdir: 
         info = summary(src)
         if not info.get("has_audio", False):
             continue
-        avail = max(0.05, info["duration"] - s.trim_start)
-        want = min(s.duration + s.l_cut, avail, max(0.05, total - offs[s.id]))
-        fade_out = min(0.15, s.l_cut / 2) if s.l_cut > 0.03 else min(0.015, want / 4)
-        items.append((offs[s.id], src, s.trim_start, want, fade_out))
+        clip_dur = float(info.get("duration", 0.0))
+        if s.trim_start >= clip_dur - 0.05:
+            continue
+        avail = max(0.0, clip_dur - s.trim_start)
+        want = min(s.duration + max(0.0, s.l_cut), avail, max(0.0, total - offs[s.id]))
+        if want <= 0.05:
+            continue
+        actual_tail = max(0.0, want - s.duration)
+        fi = min(0.015, want / 4.0)
+        fo = min(0.15, actual_tail / 2.0) if actual_tail > 0.03 else min(0.015, want / 4.0)
+        if fi + fo > want:
+            scale = (want * 0.99) / (fi + fo)
+            fi *= scale
+            fo *= scale
+        items.append((offs[s.id], src, s.trim_start, want, fi, fo))
     dst = bdir / "native_lcut.wav"
     if not items:
         _run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i",
-              "anullsrc=channel_layout=stereo:sample_rate=48000", "-t", f"{total:.3f}", str(dst)])
+              "anullsrc=channel_layout=stereo:sample_rate=48000", "-t", f"{total:.3f}",
+              "-c:a", "pcm_f32le", str(dst)])
         return dst
     cmd = ["ffmpeg", "-y", "-loglevel", "error",
            "-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000"]
-    for _, src, _, _, _ in items:
+    for _, src, _, _, _, _ in items:
         cmd += ["-i", str(src)]
     parts = [f"[0:a]atrim=0:{total:.3f},aformat=channel_layouts=stereo[base]"]
     labels = ["[base]"]
-    for i, (at, _, ts, dur, fo) in enumerate(items, start=1):
-        fi = min(0.015, dur / 4)
+    for i, (at, _, ts, dur, fi, fo) in enumerate(items, start=1):
         fo_st = max(0.0, dur - fo)
         ms = max(0, int(round(at * 1000)))
         parts.append(
@@ -136,7 +143,7 @@ def build_native_audio_track(project: Project, ep: Episode, total: float, bdir: 
         labels.append(f"[nl{i}]")
     parts.append(f"{''.join(labels)}amix=inputs={len(labels)}:normalize=0:dropout_transition=0,"
                  f"aformat=channel_layouts=stereo,apad,atrim=0:{total:.3f}[out]")
-    cmd += ["-filter_complex", ";".join(parts), "-map", "[out]", "-c:a", "pcm_s16le",
+    cmd += ["-filter_complex", ";".join(parts), "-map", "[out]", "-c:a", "pcm_f32le",
             "-ar", "48000", "-ac", "2", str(dst)]
     _run(cmd)
     return dst
@@ -220,7 +227,8 @@ def assemble_episode(project: Project, ep: Episode, *, fontsdir: str | None = No
         lut_path = project.resolve(spec.lut_file)
         if lut_path is None or not lut_path.exists():
             raise MediaError(f"LUT file not found: {spec.lut_file}")
-        v_filters.append(f"lut3d=file='{_ffmpeg_filter_path(lut_path)}'")
+        shutil.copy2(lut_path, bdir / "grade.cube")
+        v_filters.append("lut3d=file=grade.cube")
     elif spec.color_grade and spec.color_grade != "none":
         grade_f = _COLOR_GRADE_FILTERS.get(spec.color_grade, "")
         if grade_f:

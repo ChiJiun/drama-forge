@@ -94,10 +94,15 @@ def lint_episode(project: Project, ep: Episode) -> list[str]:
                 n = len(b.character(cid).ref_images)
                 if n > OMNI_MAX_PER_CHAR:
                     warn.append(f"{where}: {cid} has {n} refs; Omni/Flow uses 3 per character")
+        ordered_lines = sorted(s.lines, key=lambda ln: ln.start)
         if s.j_cut > 1.5 or (s.j_cut > 0 and s.j_cut >= s.duration):
             warn.append(f"{where}: j_cut {s.j_cut}s is unusually large (typical range: 0.2-0.5s)")
+        if s.j_cut > 0 and (not ordered_lines or ordered_lines[0].mode != "vo"):
+            warn.append(f"{where}: j_cut={s.j_cut}s has no effect because the opening line is not 'vo'")
         if s.l_cut > 1.5:
             warn.append(f"{where}: l_cut {s.l_cut}s is unusually large (typical range: 0.3-1.0s)")
+        if s.l_cut > 0 and not s.keep_native_audio:
+            warn.append(f"{where}: l_cut={s.l_cut}s has no effect because keep_native_audio is False")
         for ln in s.lines:
             est = len(ln.text) / READ_RATE
             if ln.start + est > s.duration + 0.3:
@@ -121,7 +126,8 @@ def lint_episode(project: Project, ep: Episode) -> list[str]:
             warn.append(f"ep{ep.number:02d}: {len(still_shots)} textcard shots ({still_sec:.1f}s / "
                         f"{(still_sec / max(ep.duration, 1e-6)) * 100:.0f}% of episode) exceed the pacing budget "
                         f"(<= {MAX_STILL_COUNT} cards and <= {int(MAX_STILL_RATIO * 100)}%)")
-        if not ep.bgm and not ep.bgm_segments and not has_any_ambience:
+        still_missing_amb = any(not (b.location(s.location).ambience or "").strip() for s in still_shots)
+        if not ep.bgm and not ep.bgm_segments and still_missing_amb:
             warn.append(f"ep{ep.number:02d}: has {len(still_shots)} silent textcard shot(s) with no `bgm`; "
                         "add a licensed BGM track or Location.ambience to avoid dead-air drops on cuts")
     elif not ep.bgm and not ep.bgm_segments and not has_any_ambience \
@@ -144,8 +150,11 @@ def lint_episode(project: Project, ep: Episode) -> list[str]:
         warn.append(f"ep{ep.number:02d}: voice-over lines, but no voice service is set (tts_providers is only 'mock', "
                     "a test sound)")
     spec = project.config.spec
-    if spec.lut_file and not project.resolve(spec.lut_file).exists():
-        warn.append(f"spec: lut_file missing: {spec.lut_file}")
+    if spec.lut_file:
+        if not project.resolve(spec.lut_file).exists():
+            warn.append(f"spec: lut_file missing: {spec.lut_file}")
+        if spec.color_grade != "none":
+            warn.append(f"spec: both lut_file and color_grade ({spec.color_grade!r}) set; lut_file takes precedence")
     if abs(ep.duration - spec.target_seconds) > 6:
         warn.append(f"ep{ep.number:02d}: {ep.duration:.1f}s is far from the {spec.target_seconds}s target")
     return warn

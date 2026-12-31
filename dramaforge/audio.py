@@ -79,10 +79,13 @@ def synthesize_episode(project: Project, ep: Episode, log=print) -> list[Cue]:
         shot_end = offs[shot.id] + shot.duration
         lines = sorted(shot.lines, key=lambda ln: ln.start)
         for i, ln in enumerate(lines):
-            lead = shot.j_cut if ln.mode == "vo" else 0.0
+            # Only the opening VO line may J-cut across the shot boundary;
+            # mid-shot VO lines never jump backward over an earlier line.
+            lead = shot.j_cut if (i == 0 and ln.mode == "vo") else 0.0
             start = max(0.0, offs[shot.id] + ln.start - lead)
-            nxt_lead = shot.j_cut if (i + 1 < len(lines) and lines[i + 1].mode == "vo") else 0.0
-            nxt = max(0.0, offs[shot.id] + lines[i + 1].start - nxt_lead) if i + 1 < len(lines) else shot_end
+            nxt = offs[shot.id] + lines[i + 1].start if i + 1 < len(lines) else shot_end
+            if cues and cues[-1].shot != shot.id and cues[-1].end > start:
+                cues[-1].end = max(cues[-1].start + 0.2, start)
             if ln.mode == "vo":
                 prov_name, voice, wav, meta, key, recorded = _voice_line(project, ep, shot, i, ln)
                 if not recorded:

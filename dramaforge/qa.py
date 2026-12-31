@@ -95,28 +95,47 @@ def check_final_audio(
     max_silence_ratio: float = 0.15,
     noise_db: float = -45.0,
 ) -> list[str]:
-    """Scan a built episode MP4 for dead-air silence gaps offline via ffmpeg silencedetect."""
+    """Scan a built episode MP4 for missing audio or dead-air silence gaps (including trailing EOF silence)."""
     require_ffmpeg()
     info = summary(path)
+    if not info.get("has_audio"):
+        return ["final video has no audio stream"]
     dur = float(info.get("duration", 0.0))
     if dur <= 0.1:
         return []
     proc = subprocess.run(
-        ["ffmpeg", "-hide_banner", "-i", str(path), "-vn",
+        ["ffmpeg", "-nostdin", "-hide_banner", "-i", str(path), "-vn",
          "-af", f"silencedetect=noise={noise_db:.1f}dB:d=0.4", "-f", "null", "-"],
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
     )
-    gaps = [float(m.group(1)) for m in re.finditer(r"silence_duration:\s*([\d.]+)", proc.stderr)]
+    gaps: list[tuple[float, float, float]] = []  # (duration, start, end)
+    cur_start: float | None = None
+    for line in proc.stderr.splitlines():
+        m_start = re.search(r"silence_start:\s*(-?[\d.]+)", line)
+        if m_start:
+            cur_start = max(0.0, float(m_start.group(1)))
+            continue
+        m_end = re.search(r"silence_end:\s*([\d.]+)\s*\|\s*silence_duration:\s*([\d.]+)", line)
+        if m_end:
+            end_t = float(m_end.group(1))
+            gap_d = float(m_end.group(2))
+            start_t = cur_start if cur_start is not None else max(0.0, end_t - gap_d)
+            gaps.append((gap_d, start_t, end_t))
+            cur_start = None
+    # Trailing silence running to EOF emits silence_start without silence_duration.
+    if cur_start is not None and dur > cur_start:
+        gaps.append((dur - cur_start, cur_start, dur))
     if not gaps:
         return []
-    total_sil = sum(gaps)
+    total_sil = sum(g[0] for g in gaps)
     ratio = total_sil / dur
-    long_gaps = [g for g in gaps if g >= max_gap]
+    long_gaps = [g for g in gaps if g[0] >= max_gap]
     issues: list[str] = []
     if ratio > max_silence_ratio:
         issues.append(f"dead-air silence {total_sil:.1f}s / {dur:.1f}s ({ratio:.0%} > {max_silence_ratio:.0%}) -> add BGM or Location.ambience")
     if long_gaps:
-        issues.append(f"{len(long_gaps)} silence gap(s) >= {max_gap:.1f}s (longest {max(long_gaps):.2f}s)")
+        longest_d, g_st, g_en = max(long_gaps, key=lambda g: g[0])
+        issues.append(f"{len(long_gaps)} silence gap(s) >= {max_gap:.1f}s (longest {longest_d:.2f}s at {g_st:.1f}s-{g_en:.1f}s)")
     return issues
 
 

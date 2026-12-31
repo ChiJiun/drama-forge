@@ -471,6 +471,79 @@ class ProFeaturesTest(unittest.TestCase):
         self.assertTrue(any("dead-air silence gaps" in w for w in warns))
         self.assertTrue(any("is not upscaled" in w for w in warns))
 
+    def test_review_fixes_jcut_trailing_silence_rms_and_lint(self):
+        import math
+        import wave
+        from dramaforge.audio import synthesize_episode
+        from dramaforge.qa import check_final_audio
+        from dramaforge.sfx import AMBIENCE_PRESETS, synthesize_ambience_preset
+
+        # (a) Trailing silence to EOF is caught by check_final_audio with timestamp
+        trail_wav = self.tmp / "trailing_silence.wav"
+        subprocess.run(
+            ["ffmpeg", "-y", "-loglevel", "error",
+             "-f", "lavfi", "-i", "sine=frequency=440:duration=1:sample_rate=48000",
+             "-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000:d=2",
+             "-filter_complex", "[0:a]aformat=channel_layouts=stereo[a0];[a0][1:a]concat=n=2:v=0:a=1[out]",
+             "-map", "[out]", "-c:a", "pcm_s16le", str(trail_wav)],
+            check=True,
+        )
+        trail_issues = check_final_audio(trail_wav, max_gap=1.0)
+        self.assertTrue(any("at " in x and "silence gap" in x for x in trail_issues), f"got {trail_issues}")
+
+        # (b) All 5 AMBIENCE_PRESETS have consistent RMS within 3 dB
+        db_vals = []
+        amb_dir = self.tmp / "amb_rms"
+        for name in AMBIENCE_PRESETS:
+            wav = synthesize_ambience_preset(name, amb_dir / f"{name}.wav", duration=1.5)
+            with wave.open(str(wav), "rb") as wf:
+                raw = wf.readframes(wf.getnframes())
+            vals = [int.from_bytes(raw[i:i + 2], "little", signed=True) / 32768.0
+                    for i in range(0, len(raw), 4)]
+            rms = math.sqrt(sum(v * v for v in vals) / max(1, len(vals)))
+            db_vals.append(20.0 * math.log10(max(rms, 1e-9)))
+        self.assertLessEqual(max(db_vals) - min(db_vals), 3.0)
+
+        # (c) j_cut only shifts opening VO line and clamps previous shot's cue end
+        ep = Episode(
+            number=3,
+            title="J-Cut邊界測試",
+            shots=[
+                Shot(id="S01", duration=3.0, size="MCU", action="第一鏡", location="l01", characters=["c01"],
+                     lines=[Line(speaker="c01", text="第一鏡最後一句台詞很長喔", start=1.5, mode="caption")]),
+                Shot(id="S02", duration=4.0, size="MCU", action="第二鏡", location="l01", characters=["c01"],
+                     j_cut=0.4,
+                     lines=[
+                         Line(speaker="c01", text="第二鏡開場VO", start=0.1, mode="vo"),
+                         Line(speaker="c01", text="第二鏡中段VO", start=2.0, mode="vo"),
+                     ]),
+            ],
+        )
+        cues = synthesize_episode(self.proj, ep, log=lambda *_: None)
+        s01_cue = next(c for c in cues if c.shot == "S01")
+        s02_cues = [c for c in cues if c.shot == "S02"]
+        self.assertAlmostEqual(s02_cues[0].start, 2.7, places=2)  # 3.0 + 0.1 - 0.4
+        self.assertAlmostEqual(s02_cues[1].start, 5.0, places=2)  # mid-shot VO NOT shifted
+        self.assertLessEqual(s01_cue.end, s02_cues[0].start + 1e-6)
+
+        # (d) lint catches lut_file+color_grade conflict, non-VO j_cut, and muted l_cut
+        self.proj.config.spec.color_grade = "cinema_warm"
+        self.proj.config.spec.lut_file = "luts/missing.cube"
+        ep_lint = Episode(
+            number=4,
+            title="Lint補強測試",
+            shots=[
+                Shot(id="S01", duration=4.0, size="MCU", action="測試", location="l01", characters=["c01"],
+                     j_cut=0.3, l_cut=0.5, keep_native_audio=False,
+                     lines=[Line(speaker="c01", text="原生台詞", start=0.2, mode="native")]),
+                Shot(id="S02", duration=4.0, size="MCU", action="測試2", location="l01", characters=["c01"]),
+            ],
+        )
+        warns = lint_episode(self.proj, ep_lint)
+        self.assertTrue(any("lut_file takes precedence" in w for w in warns))
+        self.assertTrue(any("opening line is not 'vo'" in w for w in warns))
+        self.assertTrue(any("keep_native_audio is False" in w for w in warns))
+
 
 if __name__ == "__main__":
     unittest.main()

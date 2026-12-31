@@ -309,12 +309,12 @@ def build_bgm_track(project: Project, ep: Episode, total: float, bdir: Path) -> 
     return None
 
 
-def synthesize_ambience_preset(name: str, dst: Path, *, duration: float = 4.0) -> Path:
-    """Generate a seamless loopable 48kHz stereo room-tone WAV (cached on disk)."""
+def synthesize_ambience_preset(name: str, dst: Path, *, duration: float = 4.0, target_rms: float = 0.25) -> Path:
+    """Generate a seamless, RMS-normalized 48kHz stereo room-tone WAV (cached on disk)."""
     key = name.strip().lower()
     if key not in AMBIENCE_PRESETS:
         raise MediaError(f"unknown ambience preset {name!r} (available: {', '.join(sorted(AMBIENCE_PRESETS))})")
-    if dst.exists():
+    if dst.exists() and dst.stat().st_size > 44:
         return dst
     rng = random.Random(101 + sum(ord(c) for c in key))
     sr = SAMPLE_RATE
@@ -345,12 +345,20 @@ def synthesize_ambience_preset(name: str, dst: Path, *, duration: float = 4.0) -
             mod = 0.8 + 0.2 * math.sin(2 * math.pi * 0.5 * t)
             val = mod * (0.35 * pink + 0.65 * lp)
         raw.append(val)
-    # Crossfade the tail into the head so `-stream_loop -1` has zero clicks
+    # Equal-power crossfade the tail into the head so `-stream_loop -1` has zero clicks or dips
     xf = min(int(sr * 0.25), n // 4)
     for i in range(xf):
         w = i / xf
-        raw[i] = raw[i] * w + raw[n - xf + i] * (1.0 - w)
-    return _write_stereo_wav(dst, raw[:n - xf])
+        raw[i] = raw[i] * math.sin(0.5 * math.pi * w) + raw[n - xf + i] * math.cos(0.5 * math.pi * w)
+    samples = raw[:n - xf]
+    rms = math.sqrt(sum(s * s for s in samples) / max(1, len(samples)))
+    if rms > 1e-6:
+        gain = target_rms / rms
+        peak = max(abs(s) for s in samples)
+        if peak * gain > 0.85:
+            gain = 0.85 / peak
+        samples = [s * gain for s in samples]
+    return _write_stereo_wav(dst, samples)
 
 
 def resolve_ambience(project: Project, sound: str, cache_dir: Path) -> Path:
@@ -404,7 +412,7 @@ def build_ambience_track(project: Project, ep: Episode, total: float, bdir: Path
         labels.append(f"[am{i}]")
     parts.append(f"{''.join(labels)}amix=inputs={len(labels)}:normalize=0:dropout_transition=0,"
                  f"aformat=channel_layouts=stereo,apad,atrim=0:{total:.3f}[out]")
-    cmd += ["-filter_complex", ";".join(parts), "-map", "[out]", "-c:a", "pcm_s16le",
+    cmd += ["-filter_complex", ";".join(parts), "-map", "[out]", "-c:a", "pcm_f32le",
             "-ar", str(SAMPLE_RATE), "-ac", "2", str(dst)]
     _run_ffmpeg(cmd)
     return dst
