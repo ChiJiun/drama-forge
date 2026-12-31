@@ -167,7 +167,7 @@ class ScriptImportTest(unittest.TestCase):
         fields = {"類型與語氣（必填）：輕喜劇": "p", "畫面風格（選填）：寫實": "p", "絕對不要出現的東西（選填）：": "p", "年齡、性別（必填）：21": "p",
                   "臉與髮型（必填）：黑色": "p", "服裝，含顏色（必填）：": "p", "一個辨識特徵（必填）：": "p", "個性與說話方式（必填）：": "p",
                   "聲音（選填）：": "p", "地點與時間（必填）：": "p", "一定要有的東西（必填）：": "p", "光線與天氣（選填）：": "p",
-                  "劇名（必填）：": "title"}
+                  "環境動態（選填）：": "p", "劇名（必填）：": "title"}
         for label in script_import.WORK + script_import.PERSON + script_import.PLACE:
             if label not in ("一句話故事", "這次要做的集數"):  # the template says these are for people; and a check
                 key = label.replace(" ", "")

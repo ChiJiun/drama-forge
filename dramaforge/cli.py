@@ -628,7 +628,16 @@ def main(argv: list[str] | None = None) -> None:
     add("next", cmd_next, ep=True)
     add("archive", cmd_archive)
 
-    a = ap.parse_args(argv)
+    a, extra = ap.parse_known_args(argv)
+    if a.cmd == "review" and a.shot is None and extra and not extra[0].startswith("-"):
+        a.shot = extra.pop(0)
+        if extra and not extra[0].startswith("-"):
+            verdict = extra.pop(0)
+            if verdict not in ("pass", "fail"):
+                ap.error(f"argument verdict: invalid choice: {verdict!r} (choose from 'pass', 'fail')")
+            a.verdict = verdict
+    if extra:
+        ap.error(f"unrecognized arguments: {' '.join(extra)}")
     try:
         a.fn(a)
     except (SchemaError, ProviderError, MediaError) as e:

@@ -18,7 +18,7 @@ from .lint import lint_episode
 from .media import MediaError, extract_frame, run
 from .project import Project
 from .router import choose
-from .schema import Episode, Shot, validate_episode
+from .schema import Episode, SchemaError, Shot, validate_episode
 
 SIZE_ZH: dict[str, tuple[str, str]] = {
     "ECU": ("大特寫", "只拍眼睛、嘴唇或手指小細節，情緒最強烈"),
@@ -179,8 +179,12 @@ def build_board(project: Project, ep: Episode) -> Path:
                 meta = json.loads(side.read_text(encoding="utf-8"))
                 review = meta.get("review", []) + [f"warn: {w}" for w in meta.get("warnings", [])]
         res_use = s.resolution or project.config.draft_resolution
-        ch = choose(project, ep.number, s, res_use)
-        total_cost += ch.est_cost or 0.0
+        try:
+            ch = choose(project, ep.number, s, res_use)
+            prov_label = ch.provider or "—"
+            total_cost += ch.est_cost or 0.0
+        except SchemaError:
+            prov_label = "—"
 
         line_items = []
         for ln in s.lines:
@@ -223,7 +227,7 @@ def build_board(project: Project, ep: Episode) -> Path:
 {env_badge}
 <div class=m>{html.escape(s.camera)}{' · 音：' + html.escape(s.sfx) if s.sfx else ''}</div>
 <ul>{lines}</ul></td>
-<td><div>{html.escape(ch.provider or '—')} <span class=m>({html.escape(res_use)})</span></div><div class=m>{len(takes)} takes</div>
+<td><div>{html.escape(prov_label)} <span class=m>({html.escape(res_use)})</span></div><div class=m>{len(takes)} takes</div>
 <div class=m>{'✔ ' + html.escape(Path(s.selected_take).stem) if s.selected_take else '未選'}</div>
 {''.join(f'<div class=warn>{html.escape(r)}</div>' for r in review)}</td></tr>""")
         t += s.duration
