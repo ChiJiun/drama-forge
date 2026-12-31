@@ -88,7 +88,7 @@ license: MIT
 ## 音效（`sfx_cues`）與多段配樂（`bgm_segments`）
 
 - 關鍵字卡、系統結算、轉場與驚嚇點，在該鏡頭加上 `sfx_cues`（可用 8 種內建免費音效：`preset:ding`、`chime`、`buzz`、`whoosh`、`impact`、`glitch`、`heartbeat`、`click`，或自備音效檔），避免靜態字卡切入時乾掉。
-- 每集可設 `bgm_segments` 依起訖鏡頭切換配樂與音量，在反轉或吐槽字卡前填 `"track": "silence"` 留出 0.5–1 秒抽空停頓，喜劇與懸念張力會比單曲到底強很多。
+- 每集可設 `bgm_segments` 依起訖鏡頭切換配樂與音量，在反轉或吐槽字卡前填 `"file": "silence"` 留出 0.5–1 秒抽空停頓，喜劇與懸念張力會比單曲到底強很多。
 
 ## 動作接續與軸線鎖定（Match-Cut）
 

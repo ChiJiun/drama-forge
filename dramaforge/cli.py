@@ -14,6 +14,7 @@
   dramaforge gen PROJECT -e 1 [--shots S01,S02] [--takes 2] [--final] [--force]
   dramaforge takes PROJECT -e 1                list takes, review notes, selection
   dramaforge board PROJECT -e 1                storyboard review page (HTML) -> out/
+  dramaforge animatic PROJECT -e 1 [--hd] [--no-audio]  0-credit voiced 90s animatic -> out/
   dramaforge approve PROJECT -e 1 [--final]    the user agreed to the storyboard (or to the finished episode)
   dramaforge review PROJECT -e 1 [S03 pass|fail --note ...]   frames of picked takes next to their references
   dramaforge flow PROJECT                      Flow / Gemini app cards: status, BATCH.md, pack/, AGENT_PROMPT.md

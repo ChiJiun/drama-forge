@@ -43,7 +43,7 @@ def build_prompt(project: Project, shot: Shot) -> str:
     b = project.bible
     loc = b.location(shot.location)
     keyframe_i2v = shot.kind == "i2v" and bool(shot.first_frame)
-    eff_env = (shot.env_motion if shot.env_motion is not None else loc.env_motion).strip()
+    eff_env = (shot.env_motion if shot.env_motion is not None else (loc.env_motion or "")).strip()
     env_disabled = eff_env.lower() in {"none", "off"}
     parts = [f"Vertical 9:16 {SIZE_WORDS.get(shot.size, shot.size)}."]
     if keyframe_i2v:

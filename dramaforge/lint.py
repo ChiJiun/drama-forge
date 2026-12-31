@@ -33,6 +33,8 @@ _CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 def lint_episode(project: Project, ep: Episode) -> list[str]:
     warn: list[str] = []
     b = project.bible
+    char_by_id = {c.id: c for c in b.characters}
+    loc_by_id = {loc.id: loc for loc in b.locations}
     omni_like = any(p in {"gemini-omni", "flow", "gemini-app"} for p in project.config.video_providers)
     lang = (project.config.language or "").lower()
     is_tw_project = lang.startswith("zh-hant") or "tw" in lang
@@ -40,8 +42,9 @@ def lint_episode(project: Project, ep: Episode) -> list[str]:
         for r in c.ref_images:
             if not project.resolve(r).exists():
                 warn.append(f"bible/{c.id}: ref image missing: {r} (run `refs` or fix the path)")
-        v_name = str(c.voice.get("voice") or "")
-        v_prov = str(c.voice.get("provider") or "")
+        v_dict = c.voice or {}
+        v_name = str(v_dict.get("voice") or "")
+        v_prov = str(v_dict.get("provider") or "")
         if not v_name:
             warn.append(f"bible/{c.id}: no fixed voice set (voice consistency is scored)")
         elif is_tw_project and v_prov == "edge-tts" and v_name.lower().startswith("zh-cn-"):
@@ -53,7 +56,7 @@ def lint_episode(project: Project, ep: Episode) -> list[str]:
         if len(c.name) >= 3:
             by_suffix.setdefault(c.name[-2:], []).append(c.id)
     for suffix, cids in by_suffix.items():
-        if len(cids) >= 2 and all(b.character(cid).base_character is None for cid in cids):
+        if len(cids) >= 2 and all(char_by_id[cid].base_character is None for cid in cids if cid in char_by_id):
             warn.append(f"bible: characters {', '.join(cids)} share name suffix '{suffix}' without `base_character`; "
                         "set `base_character` on outfit/age variants to lock face identity across sheets")
     for loc in b.locations:
@@ -102,13 +105,13 @@ def lint_episode(project: Project, ep: Episode) -> list[str]:
                             "location plate (risk of flat wallpaper look -> use `refs --angles side,topdown` or "
                             "`location_plate: 'none'` on overhead/close-up shots)")
 
-        with_refs = [cid for cid in s.characters if b.character(cid).ref_images]
+        with_refs = [cid for cid in s.characters if (ch := char_by_id.get(cid)) and ch.ref_images]
         if omni_like and len(with_refs) > OMNI_MAX_CHARS:
             warn.append(f"{where}: {len(with_refs)} characters with refs; Omni/Flow keeps 2 -> "
                         "split into two shots or use an over-the-shoulder framing")
         if omni_like:
             for cid in with_refs:
-                n = len(b.character(cid).ref_images)
+                n = len(char_by_id[cid].ref_images)
                 if n > OMNI_MAX_PER_CHAR:
                     warn.append(f"{where}: {cid} has {n} refs; Omni/Flow uses 3 per character")
         ordered_lines = sorted(s.lines, key=lambda ln: ln.start)
@@ -125,12 +128,13 @@ def lint_episode(project: Project, ep: Episode) -> list[str]:
             if ln.start + est > s.duration + 0.3:
                 warn.append(f"{where}: line '{ln.text[:12]}…' needs ~{est:.1f}s from {ln.start}s "
                             f"but the shot is {s.duration}s (run `fit`)")
-            if ln.mode == "vo" and ln.speaker != "narrator" and s.size in {"CU", "ECU", "MCU"} \
-                    and ln.speaker in s.characters and b.character(ln.speaker).show_face:
+            sp_char = None if ln.speaker == "narrator" else char_by_id.get(ln.speaker)
+            if ln.mode == "vo" and sp_char is not None and s.size in {"CU", "ECU", "MCU"} \
+                    and ln.speaker in s.characters and sp_char.show_face:
                 warn.append(f"{where}: {ln.speaker} speaks as voice-over in a {s.size}; viewers expect "
                             "lips to move -> use mode 'native', or frame from behind / off-face")
-            if ln.mode == "vo" and ln.speaker != "narrator":
-                sp_prov = b.character(ln.speaker).voice.get("provider")
+            if ln.mode == "vo" and sp_char is not None:
+                sp_prov = (sp_char.voice or {}).get("provider")
                 spoken = ln.spoken_text or ln.text
                 if sp_prov == "f5-tts" and ("!" in spoken or "！" in spoken):
                     warn.append(f"{where}: f5-tts line '{ln.text[:12]}…' contains '!'/'！' "
@@ -146,8 +150,9 @@ def lint_episode(project: Project, ep: Episode) -> list[str]:
                         warn.append(f"{where}: line '{ln.text[:12]}…' contains polyphone word(s) "
                                     f"{', '.join(hit_poly)} without `spoken_text` -> verify pronunciation or set `spoken_text`")
         # 2V pre-flight guardrails (0-credit static checks)
-        loc = b.location(s.location)
-        eff_env = (s.env_motion if s.env_motion is not None else loc.env_motion).strip()
+        loc = loc_by_id.get(s.location)
+        raw_env = s.env_motion if s.env_motion is not None else (loc.env_motion if loc else "")
+        eff_env = (raw_env or "").strip()
         if (s.kind in {"i2v", "ref2v"} and s.size != "INSERT" and not eff_env
                 and _STATIC_CAM_RE.search(s.camera or "") and not _FREEZE_CAM_RE.search(s.camera or "")):
             warn.append(f"{where}: {s.kind} shot has static/locked camera and no env_motion on shot or location -> "
@@ -176,14 +181,14 @@ def lint_episode(project: Project, ep: Episode) -> list[str]:
                 warn.append(f"{where}: action contains high-risk 2V motif '{risky.group(0)}' -> "
                             "prefer safer framing (reaction close-up, partial detail, or result shot)")
 
-    has_any_ambience = any((b.location(s.location).ambience or "").strip() for s in ep.shots)
+    has_any_ambience = any(((loc_by_id.get(s.location).ambience if s.location in loc_by_id else "") or "").strip() for s in ep.shots)
     if still_shots:
         still_sec = sum(s.duration for s in still_shots)
         if len(still_shots) > MAX_STILL_COUNT or (ep.duration > 0 and still_sec / ep.duration > MAX_STILL_RATIO):
             warn.append(f"ep{ep.number:02d}: {len(still_shots)} textcard shots ({still_sec:.1f}s / "
                         f"{(still_sec / max(ep.duration, 1e-6)) * 100:.0f}% of episode) exceed the pacing budget "
                         f"(<= {MAX_STILL_COUNT} cards and <= {int(MAX_STILL_RATIO * 100)}%)")
-        still_missing_amb = any(not (b.location(s.location).ambience or "").strip() for s in still_shots)
+        still_missing_amb = any(not ((loc_by_id.get(s.location).ambience if s.location in loc_by_id else "") or "").strip() for s in still_shots)
         if not ep.bgm and not ep.bgm_segments and still_missing_amb:
             warn.append(f"ep{ep.number:02d}: has {len(still_shots)} silent textcard shot(s) with no `bgm`; "
                         "add a licensed BGM track or Location.ambience to avoid dead-air drops on cuts")
@@ -229,7 +234,6 @@ def lint_episode(project: Project, ep: Episode) -> list[str]:
         for ln in s.lines:
             if ln.speaker:
                 used_char_ids.add(ln.speaker)
-    char_by_id = {c.id: c for c in b.characters}
     variants_by_base: dict[str, set[str]] = {}
     for cid in used_char_ids:
         ch = char_by_id.get(cid)
@@ -243,22 +247,28 @@ def lint_episode(project: Project, ep: Episode) -> list[str]:
                 f"({', '.join(sorted(variants))}) -> > 3 variants in 90s risks viewer confusion"
             )
 
-    char_names = [(c.id, (c.name or "").strip()) for c in b.characters if len((c.name or "").strip()) >= 2]
-    prior_text_parts: list[str] = []
+    unique_names = list(dict.fromkeys((c.name or "").strip() for c in b.characters if len((c.name or "").strip()) >= 2))
+    introduced: set[str] = set()
+
+    def _mentions(name: str, text: str) -> bool:
+        if name.isascii():
+            return re.search(rf"\b{re.escape(name)}\b", text) is not None
+        return name in text
+
     for s in ep.shots:
-        prior_blob = "\n".join(prior_text_parts)
         if s.kind == "still" and (s.notes or "").strip():
-            for _cid, cname in char_names:
-                if cname in s.notes and cname not in prior_blob:
+            for cname in unique_names:
+                if _mentions(cname, s.notes) and cname not in introduced:
                     warn.append(
                         f"ep{ep.number:02d}/{s.id}: textcard mentions character name '{cname}' "
                         "before any earlier dialogue or textcard introduced it -> cold viewers may not connect the name"
                     )
-            prior_text_parts.append(s.notes)
+                    introduced.add(cname)
         for ln in s.lines:
-            if ln.text:
-                prior_text_parts.append(ln.text)
-            if ln.spoken_text:
-                prior_text_parts.append(ln.spoken_text)
+            for txt in (ln.text, ln.spoken_text):
+                if txt:
+                    for cname in unique_names:
+                        if cname not in introduced and _mentions(cname, txt):
+                            introduced.add(cname)
 
     return warn

@@ -30,10 +30,12 @@ import http.client
 import json
 import mimetypes
 import os
+import posixpath
 import socket
 import ssl
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
@@ -198,7 +200,17 @@ class HiggsfieldVideo:
 
     def _req(self, url: str, body: dict | None = None) -> dict:
         base = _base_url()
-        if not url.startswith(base + "/"):
+        pb = urllib.parse.urlparse(base)
+        pu = urllib.parse.urlparse(url)
+        norm_path = posixpath.normpath(pu.path or "/")
+        base_path = (pb.path or "").rstrip("/")
+        allowed_host = (pu.hostname == pb.hostname) or (
+            pb.hostname is not None and pb.hostname.endswith("higgsfield.ai")
+            and pu.hostname is not None and (pu.hostname == "higgsfield.ai" or pu.hostname.endswith(".higgsfield.ai"))
+        )
+        if (pu.scheme != pb.scheme or pu.username or pu.password or not allowed_host
+                or (pu.port != pb.port and pu.hostname == pb.hostname)
+                or (base_path and not norm_path.startswith(base_path + "/")) or ".." in (pu.path or "").split("/")):
             raise ProviderError(f"unexpected Higgsfield URL: {url[:100]}")
         key = _api_key()
         if not key:
@@ -221,7 +233,9 @@ class HiggsfieldVideo:
         frames = [p for p in (req.first_frame, req.last_frame) if p]
         sent_refs = frames if req.first_frame else req.ref_images[: len(body.get("image_urls", []))]
         cost = self.caps.cost(req.seconds, req.resolution)
+        out.parent.mkdir(parents=True, exist_ok=True)
         note_path = sent_path(out)
+        note_path.parent.mkdir(parents=True, exist_ok=True)
         note = {
             "provider": self.name,
             "model": endpoint,
@@ -262,12 +276,13 @@ class HiggsfieldVideo:
         if not video_url:
             raise ChargedError(f"Higgsfield request {request_id} completed without video.url: {final!r}"[:400])
 
+        tmp = out.with_name(f".{out.name}.part")
         try:
             data = self._download(video_url)
-            tmp = out.with_name(f".{out.name}.part")
             tmp.write_bytes(data)
             os.replace(tmp, out)
         except Exception as e:
+            tmp.unlink(missing_ok=True)
             raise ChargedError(
                 f"Higgsfield request {request_id} completed but download failed ({e!r}); "
                 f"clip is still available on Higgsfield dashboard"

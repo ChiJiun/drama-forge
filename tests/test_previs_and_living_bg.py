@@ -217,6 +217,34 @@ class PrevisAndLivingBgTest(unittest.TestCase):
         warns2 = "\n".join(lint_episode(p, ep))
         self.assertNotIn("textcard mentions character name '陳志哲'", warns2)
 
+    def test_board_and_lint_resilient_to_missing_refs_and_empty_episode(self):
+        # Empty episode should not crash _pacing_bar_html / build_board / lint_episode
+        empty_ep = Episode(number=2, title="Empty", shots=[])
+        p, _ = _make_project(self.tmp, locations=[Location(id="l01", name="房", description="room")], shots=[])
+        p.save_episode(empty_ep)
+        board_empty = build_board(p, empty_ep)
+        self.assertTrue(board_empty.exists())
+        self.assertIsInstance(lint_episode(p, empty_ep), list)
+
+        # Missing location/character IDs should render board with validation warnings instead of raising SchemaError
+        bad_ep = Episode(
+            number=3,
+            title="BadRefs",
+            shots=[
+                Shot(
+                    id="S01", duration=4.0, size="MS", kind="ref2v",
+                    location="l99", characters=["c99"], action="walks",
+                    lines=[Line(speaker="c99", text="你好", mode="vo")],
+                )
+            ],
+        )
+        p.save_episode(bad_ep)
+        board_bad = build_board(p, bad_ep)
+        html_txt = board_bad.read_text(encoding="utf-8")
+        self.assertIn("[missing:l99]", html_txt)
+        self.assertIn("[missing:c99]", html_txt)
+        self.assertIsInstance(lint_episode(p, bad_ep), list)
+
 
 if __name__ == "__main__":
     unittest.main()

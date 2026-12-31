@@ -96,6 +96,8 @@ def _sketch_svg(shot: Shot, loc_name: str) -> str:
 
 
 def _pacing_bar_html(ep: Episode) -> str:
+    if not ep.shots:
+        return ""
     total = max(ep.duration, 1e-6)
     blocks = []
     for s in ep.shots:
@@ -151,17 +153,20 @@ def _pacing_bar_html(ep: Episode) -> str:
 
 def build_board(project: Project, ep: Episode) -> Path:
     b = project.bible
+    char_by_id = {c.id: c for c in b.characters}
+    loc_by_id = {x.id: x for x in b.locations}
     rows = []
     t = 0.0
     total_cost = 0.0
     for s in ep.shots:
-        loc = b.location(s.location)
+        loc = loc_by_id.get(s.location)
+        loc_name = loc.name if loc else f"[missing:{s.location}]"
         img = None
         if s.selected_take:
             img = _thumb(project.resolve(s.selected_take), s.trim_start + s.duration / 2)
         elif s.first_frame and project.resolve(s.first_frame).exists():
             img = _thumb(project.resolve(s.first_frame), None)
-        else:
+        elif loc is not None:
             plates = [project.resolve(r) for r in loc.ref_images]
             plates = [p for p in plates if p.exists()]
             if plates:
@@ -179,7 +184,11 @@ def build_board(project: Project, ep: Episode) -> Path:
 
         line_items = []
         for ln in s.lines:
-            sp_name = "旁白" if ln.speaker == "narrator" else b.character(ln.speaker).name
+            if ln.speaker == "narrator":
+                sp_name = "旁白"
+            else:
+                sp = char_by_id.get(ln.speaker)
+                sp_name = sp.name if sp else f"[missing:{ln.speaker}]"
             spoken_html = (
                 f'<div class="spoken">發音引導：{html.escape(ln.spoken_text)}</div>'
                 if ln.spoken_text else ""
@@ -189,10 +198,11 @@ def build_board(project: Project, ep: Episode) -> Path:
                 f'{html.escape(ln.text)}{spoken_html}</li>'
             )
         lines = "".join(line_items)
-        who = "、".join(b.character(c).name for c in s.characters)
+        who = "、".join(char_by_id[c].name if c in char_by_id else f"[missing:{c}]" for c in s.characters)
         zh_name, zh_desc = SIZE_ZH.get(s.size, (s.size, ""))
 
-        eff_env = (s.env_motion if s.env_motion is not None else loc.env_motion).strip()
+        raw_env = s.env_motion if s.env_motion is not None else (loc.env_motion if loc else "")
+        eff_env = (raw_env or "").strip()
         if s.kind == "still" or s.size == "INSERT" or eff_env.lower() in {"none", "off"}:
             env_badge = ""
         elif eff_env:
@@ -201,20 +211,20 @@ def build_board(project: Project, ep: Episode) -> Path:
             env_badge = '<div class="env-warn">⚠ 未設背景動態（易變靜止貼圖）</div>'
 
         hero_badge = '<span class="hero">720p Hero</span>' if s.resolution == "720p" else ""
-        thumb_html = f'<img src="{img}">' if img else _sketch_svg(s, loc.name)
+        thumb_html = f'<img src="{img}">' if img else _sketch_svg(s, loc_name)
 
         rows.append(f"""
 <tr><td class=img>{thumb_html}</td>
-<td><div class=id>{s.id} {hero_badge}</div><div>{t:05.1f}s → {t + s.duration:05.1f}s</div>
+<td><div class=id>{html.escape(s.id)} {hero_badge}</div><div>{t:05.1f}s → {t + s.duration:05.1f}s</div>
 <div><b>{s.duration}s</b> · <span title="{html.escape(zh_desc)}">{html.escape(s.size)}（{html.escape(zh_name)}）</span></div>
-<div class=m>{html.escape(s.kind)}{' ← ' + s.continue_from if s.continue_from else ''}</div></td>
-<td><div>{html.escape(loc.name)}{' · ' + html.escape(who) if who else ''}</div>
+<div class=m>{html.escape(s.kind)}{' ← ' + html.escape(s.continue_from) if s.continue_from else ''}</div></td>
+<td><div>{html.escape(loc_name)}{' · ' + html.escape(who) if who else ''}</div>
 <div class=act>{html.escape(s.action)}</div>{f'<div class=act><b>文字：{html.escape(s.notes)}</b></div>' if s.kind == "still" else ""}
 {env_badge}
 <div class=m>{html.escape(s.camera)}{' · 音：' + html.escape(s.sfx) if s.sfx else ''}</div>
 <ul>{lines}</ul></td>
-<td><div>{ch.provider or '—'} <span class=m>({html.escape(res_use)})</span></div><div class=m>{len(takes)} takes</div>
-<div class=m>{'✔ ' + Path(s.selected_take).stem if s.selected_take else '未選'}</div>
+<td><div>{html.escape(ch.provider or '—')} <span class=m>({html.escape(res_use)})</span></div><div class=m>{len(takes)} takes</div>
+<div class=m>{'✔ ' + html.escape(Path(s.selected_take).stem) if s.selected_take else '未選'}</div>
 {''.join(f'<div class=warn>{html.escape(r)}</div>' for r in review)}</td></tr>""")
         t += s.duration
 

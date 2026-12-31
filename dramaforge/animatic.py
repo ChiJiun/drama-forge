@@ -56,14 +56,42 @@ def _run(cmd: list[str], cwd: Path | None = None) -> None:
         raise MediaError(f"ffmpeg animatic failed:\n{tail}")
 
 
+def _load_cjk_font(size: int):
+    """Load a CJK-capable TrueType font for Pillow sketch cards, with safe fallback."""
+    from PIL import ImageFont  # type: ignore
+    bundled = Path(__file__).resolve().parent / "fonts"
+    candidates: list[Path] = []
+    if bundled.exists():
+        candidates.extend(sorted(bundled.glob("*NotoSansTC*")))
+        candidates.extend(sorted(bundled.glob("*.ttf")))
+        candidates.extend(sorted(bundled.glob("*.otf")))
+    candidates.extend([
+        Path("C:/Windows/Fonts/msjh.ttc"),
+        Path("C:/Windows/Fonts/msjhbd.ttc"),
+        Path("C:/Windows/Fonts/mingliu.ttc"),
+        Path("/System/Library/Fonts/PingFang.ttc"),
+        Path("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"),
+        Path("/usr/share/fonts/truetype/noto/NotoSansTC-Regular.ttf"),
+    ])
+    for fp in candidates:
+        if fp.exists():
+            try:
+                return ImageFont.truetype(str(fp), size=size)
+            except OSError:
+                continue
+    return ImageFont.load_default()
+
+
 def _guess_tw_voice(project: Project, speaker: str) -> str:
     if speaker == "narrator":
         return "zh-TW-HsiaoYuNeural"
-    c = project.bible.character(speaker)
+    c = next((ch for ch in project.bible.characters if ch.id == speaker), None)
+    if c is None:
+        return "zh-TW-HsiaoYuNeural"
     v = str((c.voice or {}).get("voice") or "")
     if v.lower().startswith("zh-tw-"):
         return v
-    blob = f"{c.name} {c.description} {(c.voice or {}).get('style', '')}"
+    blob = f"{c.name or ''} {c.description or ''} {(c.voice or {}).get('style', '')}"
     if _FEMALE_RE.search(blob) and not _MALE_RE.search(blob):
         return "zh-TW-HsiaoChenNeural"
     if _MALE_RE.search(blob):
@@ -73,13 +101,13 @@ def _guess_tw_voice(project: Project, speaker: str) -> str:
 
 def _render_sketch_card(project: Project, shot: Shot, out_png: Path, width: int, height: int) -> Path:
     """Render a 9:16 director storyboard sketch card (Pillow if installed, else ffmpeg)."""
-    loc = project.bible.location(shot.location)
+    loc = next((x for x in project.bible.locations if x.id == shot.location), None)
     plate_path: Path | None = None
     if shot.location_plate and shot.location_plate.strip().lower() not in {"none", "omit", "off"}:
         cand = project.resolve(shot.location_plate)
         if cand.exists():
             plate_path = cand
-    if plate_path is None:
+    if plate_path is None and loc is not None:
         for r in loc.ref_images:
             cand = project.resolve(r)
             if cand.exists():
@@ -128,21 +156,25 @@ def _render_sketch_card(project: Project, shot: Shot, out_png: Path, width: int,
         draw.rectangle([margin, safe_y, width - margin, height - margin], outline=(127, 29, 29), width=1)
 
         # Top HUD bar
-        draw.rectangle([0, 0, width, int(height * 0.085)], fill=(10, 14, 24))
-        font = ImageFont.load_default()
+        draw.rectangle([0, 0, width, int(height * 0.095)], fill=(10, 14, 24))
+        font_hud = _load_cjk_font(max(14, int(width * 0.032)))
+        font_sub = _load_cjk_font(max(12, int(width * 0.025)))
         hud = f"{shot.id} | {shot.duration:.1f}s | {shot.size} ({SIZE_ZH.get(shot.size, shot.size)})"
         if shot.resolution == "720p":
             hud += " | 720p Hero"
-        draw.text((16, 14), hud, fill=(241, 245, 249), font=font)
+        draw.text((14, 12), hud, fill=(241, 245, 249), font=font_hud)
         if shot.camera:
-            draw.text((16, 36), f"CAM: {shot.camera[:52]}", fill=(148, 163, 184), font=font)
+            draw.text((14, int(height * 0.048)), f"CAM: {shot.camera[:44]}", fill=(148, 163, 184), font=font_sub)
 
         # Action / env_motion labels
-        act = (shot.action or "").strip()[:90]
-        draw.text((margin, safe_y - 46), act, fill=(226, 232, 240), font=font)
-        eff_env = (shot.env_motion if shot.env_motion is not None else loc.env_motion).strip()
-        env_txt = f"ENV: {eff_env[:56]}" if eff_env else "ENV: (none)"
-        draw.text((margin, safe_y + 10), env_txt, fill=(134, 239, 172) if eff_env else (251, 191, 36), font=font)
+        act = (shot.action or "").strip()[:48]
+        draw.text((margin, safe_y - int(height * 0.055)), act, fill=(226, 232, 240), font=font_sub)
+        raw_env = shot.env_motion if shot.env_motion is not None else (loc.env_motion if loc else "")
+        eff_env = (raw_env or "").strip()
+        if eff_env.lower() in {"none", "off"}:
+            eff_env = ""
+        env_txt = f"ENV: {eff_env[:44]}" if eff_env else "ENV: (none)"
+        draw.text((margin, safe_y + 10), env_txt, fill=(134, 239, 172) if eff_env else (251, 191, 36), font=font_sub)
 
         out_png.parent.mkdir(parents=True, exist_ok=True)
         im.save(out_png)
@@ -170,25 +202,27 @@ def _render_sketch_card(project: Project, shot: Shot, out_png: Path, width: int,
 
 def _zoompan_expr(camera: str, frames: int, width: int, height: int, fps: int) -> str:
     cam = (camera or "").lower()
-    f = max(1, frames)
+    f = max(1, int(frames))
+    denom = max(1, f - 1)
+    prog = f"min(1,on/{denom})"
     if any(k in cam for k in ("pull-back", "pull back", "zoom out", "拉遠", "後拉")):
-        z = f"1.08-0.08*(on/{f})"
+        z = f"1.08-0.08*({prog})"
         x = "iw/2-(iw/zoom/2)"
         y = "ih/2-(ih/zoom/2)"
     elif any(k in cam for k in ("push-in", "push in", "zoom in", "推近", "前推", "推鏡")):
-        z = f"1.00+0.08*(on/{f})"
+        z = f"1.00+0.08*({prog})"
         x = "iw/2-(iw/zoom/2)"
         y = "ih/2-(ih/zoom/2)"
     elif any(k in cam for k in ("left to right", "左下往右上", "tracking", "pan", "橫移", "跟拍")):
         z = "1.10"
-        x = f"(iw-iw/zoom)*(on/{f})"
-        y = f"(ih-ih/zoom)*(1-on/{f})" if "左下往右上" in cam or "bottom-left" in cam else "ih/2-(ih/zoom/2)"
+        x = f"(iw-iw/zoom)*({prog})"
+        y = f"(ih-ih/zoom)*(1-{prog})" if "左下往右上" in cam or "bottom-left" in cam else "ih/2-(ih/zoom/2)"
     elif any(k in cam for k in ("tilt up", "上搖", "仰搖")):
         z = "1.08"
         x = "iw/2-(iw/zoom/2)"
-        y = f"(ih-ih/zoom)*(1-on/{f})"
+        y = f"(ih-ih/zoom)*(1-{prog})"
     else:
-        z = f"1.00+0.03*(on/{f})"
+        z = f"1.00+0.03*({prog})"
         x = "iw/2-(iw/zoom/2)"
         y = "ih/2-(ih/zoom/2)"
     return f"zoompan=z='{z}':x='{x}':y='{y}':d={f}:s={width}x{height}:fps={fps}"
@@ -249,6 +283,8 @@ def build_animatic(project: Project, ep: Episode, *, voice_preview: bool = True,
                    width: int = 540, height: int = 960, log=print) -> Path:
     """Build a 0-credit voiced animatic at `out/epNN_animatic.mp4`."""
     require_ffmpeg()
+    if not ep.shots:
+        raise MediaError(f"ep{ep.number:02d} has no shots to render")
     spec = project.config.spec
     fps = spec.fps
     bdir = project.build_dir(ep.number)
@@ -263,7 +299,7 @@ def build_animatic(project: Project, ep: Episode, *, voice_preview: bool = True,
             raw_card = adir / f"{idx:03d}_{s.id}_card.mp4"
             try:
                 card_provider.generate(
-                    VideoRequest(episode=ep.number, shot_id=s.id, prompt=s.notes, seconds=s.duration,
+                    VideoRequest(episode=ep.number, shot_id=s.id, prompt=(s.notes or "").strip(), seconds=s.duration,
                                  aspect_ratio="9:16", resolution=f"{height}p", kind="still",
                                  first_frame=str(project.resolve(s.first_frame)) if s.first_frame else None),
                     raw_card,
@@ -294,7 +330,8 @@ def build_animatic(project: Project, ep: Episode, *, voice_preview: bool = True,
         clips.append(clip)
 
     concat_txt = adir / "concat.txt"
-    concat_txt.write_text("\n".join(f"file '{c.resolve().as_posix()}'" for c in clips) + "\n", encoding="utf-8")
+    concat_lines = [f"file '{c.resolve().as_posix().replace(chr(39), chr(39) + chr(92) + chr(39) + chr(39))}'" for c in clips]
+    concat_txt.write_text("\n".join(concat_lines) + "\n", encoding="utf-8")
     video_only = adir / "video.mov"
     _run(["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(concat_txt),
           "-c", "copy", str(video_only)])
@@ -346,14 +383,14 @@ def build_animatic(project: Project, ep: Episode, *, voice_preview: bool = True,
         filter_parts.append(f"{''.join(mix_labels)}amix=inputs={len(mix_labels)}:normalize=0:dropout_transition=0,"
                             f"alimiter=limit=0.95[aout]")
 
-    # Burn subtitles relative to adir cwd so Windows drive letters never break libass filter parsing
-    vf_final = f"ass={ass_path.name},format=yuv420p"
+    # Burn subtitles inside filter_complex (never mix -vf with -filter_complex) using cwd-relative filename
+    ass_esc = ass_path.name.replace("\\", "/").replace(":", "\\:").replace("'", "\\'")
+    filter_parts.append(f"[0:v:0]ass='{ass_esc}',format=yuv420p[vout]")
     out = project.p("out", f"ep{ep.number:02d}_animatic.mp4")
     out.parent.mkdir(parents=True, exist_ok=True)
     cmd = ["ffmpeg", "-y", "-loglevel", "error", *inputs,
            "-filter_complex", ";".join(filter_parts),
-           "-vf", vf_final,
-           "-map", "0:v:0", "-map", "[aout]",
+           "-map", "[vout]", "-map", "[aout]",
            "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-r", str(fps),
            "-c:a", "aac", "-b:a", "128k", "-t", f"{total:.3f}",
            str(out.resolve())]

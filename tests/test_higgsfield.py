@@ -147,6 +147,29 @@ class HiggsfieldProviderTest(unittest.TestCase):
                 p.generate(VideoRequest(episode=1, shot_id="S04", prompt="x", seconds=4.0, resolution="480p"), out)
         self.assertTrue(sent_path(out).exists())
 
+    def test_req_rejects_traversal_and_foreign_host_and_creates_parent_dir(self):
+        p = HiggsfieldVideo("higgsfield-happy-wan")
+        with mock.patch.dict(os.environ, {"HF_KEY": "kid:ksec"}, clear=True):
+            for bad_url in (
+                DEFAULT_BASE_URL.replace("higgsfield.ai", "invalid.local") + "/requests/1/status",
+                f"{DEFAULT_BASE_URL}/requests/../admin",
+                DEFAULT_BASE_URL.replace("https://", "http://") + "/requests/1/status",
+            ):
+                with self.assertRaises(ProviderError):
+                    p._req(bad_url)
+
+        nested_out = self.tmp / "new_dir" / "sub" / "t05.mp4"
+        status_url = f"{DEFAULT_BASE_URL}/requests/req-nested/status"
+        responses = iter([
+            {"request_id": "req-nested", "status": "completed", "status_url": status_url},
+            {"request_id": "req-nested", "status": "completed", "video": {"url": f"{DEFAULT_BASE_URL}/outputs/v.mp4"}},
+        ])
+        with mock.patch.dict(os.environ, {"HF_KEY": "kid:ksec"}, clear=True), \
+             mock.patch.object(p, "_req", side_effect=lambda *a, **k: next(responses)), \
+             mock.patch.object(p, "_download", return_value=b"fake-mp4"):
+            res = p.generate(VideoRequest(episode=1, shot_id="S05", prompt="x", seconds=4.0, resolution="480p"), nested_out)
+        self.assertTrue(res.path.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

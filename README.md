@@ -14,15 +14,16 @@
   - **影片**：Google Flow（工作卡交接給瀏覽器 agent，支援 **2–4 張安全平行排隊**加速）、Gemini App、Gemini Omni Flash 1.2、Seedance 2.0／Fast／2.5／2.6（fal.ai）、Open Higgsfield API（Happy Wan／Seedance 2.5／2.0／Kling 4.0／MAGI-2）、內建真字型 `textcard`、`mock`。
   - **圖片**：Google Flow（Nano Banana）、Gemini App、Gemini Image、`mock`。
   - **配音**：免費台灣國語 `edge-tts`（`zh-TW-*`）、免費本機聲紋克隆 `f5-tts`、Gemini TTS、ElevenLabs、`mock`。
-- **連戲與視覺一致性**：
-  - 支援 **Keyframe-first `i2v`**、尾幀接續（`continue_from`）、連戲特徵鎖（`Character.lock_tokens`）、跨造型／跨年齡鎖臉（`Character.base_character`）與外觀／表演分離（`Character.personality`）。
+- **連戲、活背景與 0 點數預演**：
+  - 支援 **Keyframe-first `i2v`**、活背景環境動態（`Location.env_motion` / `Shot.env_motion`＋靜態鏡防凍結微視差）、尾幀接續（`continue_from`）、連戲特徵鎖（`Character.lock_tokens`）、跨造型／跨年齡鎖臉（`Character.base_character`）與外觀／表演分離（`Character.personality`）。
+  - 支援 **0 點數有聲動態分鏡預演（`animatic`）** 與視覺化分鏡板（`board`，含白話景別、9:16 構圖草圖與 90 秒節奏條），在花第一點影片額度前先聽先看完整 90 秒節奏。
   - 支援多角度場景空景（`refs --angles side,topdown,low|all`）、逐鏡指定場景板或 AI 無字底圖疊真字（`Shot.location_plate`），以及複雜構圖的 3D 灰模預演選配流程。
 - **電影級後製與聲音設計（全離線）**：
   - 全域電影調色預設（`film_neutral`／`cinema_warm`／`cinema_cool`／`noir_teal`）或自訂 `.cube` LUT，搭配微幅 35mm 底片顆粒（`film_grain`）與 `bt709` 色彩空間鎖定；先調色再燒字幕，維持字幕銳利。
   - 5 種免外部素材環境底噪（`Location.ambience`：`room:indoor|office|wind|hum|city`）跨鏡無縫鋪底並於 VO 時側鏈閃避，根除數位死寂。
   - 8 種內建程序化音效（`preset:ding|chime|buzz|whoosh|impact|glitch|heartbeat|click`）、分場 BGM 淡入淡出／戲劇停拍（`Episode.bgm_segments`）、電影級 `j_cut`／`l_cut` 聲音交疊、切鏡 15ms 防爆音淡入淡出與中文智慧標點斷行字幕。
-- **自動審片、防雷護欄與合規存證**：
-  - `validate` 主動攔截參考圖缺檔與上限、禁用品牌字、中近景誤用配音、繁中專案誤用 `zh-CN-*` 語音、`f5-tts` 驚嘆號飄聲、字卡過多、靜音死寂與混用未升 1080p 片段。
+- **自動審片、2V 防雷護欄與合規存證**：
+  - `validate` 主動攔截參考圖缺檔與上限、禁用品牌字、靜態鏡未設 `env_motion`、SFX 實體物件外溢、多音字／數字未設 `spoken_text`、手機螢幕缺無標誌約束、4 秒內動作過載、單集場景／造型過載與陌生觀眾字卡姓名斷鏈。
   - `qa` 支援離線偵測黑畫面、定格、原生對白無聲與尾音截斷，並可接本機 Whisper ASR 與 Gemini Vision 自動審片（`--apply` 自動退回重做）；`build`/`check` 同步檢查成片死寂空拍。
   - `project.json` 的 `budget_usd` 會在超支前硬停；每次生成寫入 `log/ledger.jsonl` 與 `log/prompt_log.csv`（含 sha256、估計費用與採用紀錄），比賽要求過程檔時直接 `archive` 打包。
 
@@ -141,7 +142,8 @@ python -m dramaforge flow myshow watch --from ~/Downloads   # 自動監看下載
 python -m dramaforge refs myshow                        # 收進定裝圖與場景圖
 python -m dramaforge fit myshow -e 1 --apply            # 依配音長度調整鏡頭秒數
 python -m dramaforge plan myshow -e 1                   # 每鏡秒數與 Flow 額度估算
-python -m dramaforge board myshow -e 1                  # 分鏡審核頁 out/ep01_board.html
+python -m dramaforge animatic myshow -e 1               # 0 點數有聲 90 秒動態分鏡預演 out/ep01_animatic.mp4
+python -m dramaforge board myshow -e 1                  # 視覺分鏡審核頁 out/ep01_board.html
 python -m dramaforge gen myshow -e 1                    # 產生鏡頭工作卡 → flow → 下載 → watch/ingest → 再 gen 收件與初審
 python -m dramaforge qa myshow -e 1 --asr --video-defects --apply  # 自動偵測無聲、尾音截斷、黑畫面與定格，退回不合格鏡頭
 python -m dramaforge flow myshow upscale -e 1           # 選定的鏡頭免費升級 1080p（10 秒內 0 點）
