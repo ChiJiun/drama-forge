@@ -102,7 +102,8 @@ python -m dramaforge archive myshow             # 過程檔 zip
   - `schema.py` / `sfx.py` / `assemble.py`：`Location` 新增 `ambience`（5 種免外部素材離線程序化環境底噪 `room:indoor|office|wind|hum|city` 或自訂音檔）與 `ambience_gain_db`，依場景自動跨鏡無縫鋪底並於 VO 時側鏈閃避，根除數位死寂。
   - `schema.py` / `audio.py` / `assemble.py`：`Shot` 新增 `j_cut`（VO 提早進聲）與 `l_cut`（原生音軌延續至下一鏡反應畫面），內建電影級聲音交疊剪輯。
   - `lint.py` / `qa.py` / `cli.py`：`lint_episode` 新增 4 項防雷檢查（繁中專案誤用 `zh-CN-*` 語音、`f5-tts` 驚嘆號飄聲風險、無 BGM＋無底噪死寂風險、混用未升 1080p 片段）；`qa.py` 新增離線 `check_final_audio()` 並在 `build`/`check` 自動提示死寂空拍。
-  - `tests/test_pro_features.py`：新增 `test_cinema_polish_grade_ambience_jlcut_and_guardrails` 驗證調色、顆粒、環境底噪、J/L-Cut、死寂偵測與防雷護欄。
+  - `tests/test_pro_features.py`：新增 `test_cinema_polish_grade_ambience_jlcut_and_guardrails` 與 `test_review_fixes_jcut_trailing_silence_rms_and_lint`（10 項測試全過），驗證調色、顆粒、環境底噪 RMS 一致性、J/L-Cut 邊界、片尾靜音偵測與防雷護欄。
+  - `.claude/skills/`：全套 7 個技能（含補齊 `short-drama-write` 紅果 0–3 秒 Hook 與對白防呆，及 `short-drama-art`/`storyboard` 的 AI 無字底圖疊真字、Blender／3D 灰模預演選配流程）全數更新到位。
 
 ## 5. 最大的痛點：檔案搬運
 
