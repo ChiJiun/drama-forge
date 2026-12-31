@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
-from .media import MediaError, require_ffmpeg
+from .media import MediaError, require_ffmpeg, summary
 from .project import Project
 from .review import expected, record_look, sheet
 from .schema import Episode, Shot
@@ -86,6 +86,38 @@ def _detect_video_defects(path: Path, *, start: float, duration: float) -> list[
     if m := re.search(r"freeze_duration:\s*([\d.]+)", proc.stderr):
         defects.append(f"frozen video detected ({float(m.group(1)):.2f}s)")
     return defects
+
+
+def check_final_audio(
+    path: Path,
+    *,
+    max_gap: float = 1.0,
+    max_silence_ratio: float = 0.15,
+    noise_db: float = -45.0,
+) -> list[str]:
+    """Scan a built episode MP4 for dead-air silence gaps offline via ffmpeg silencedetect."""
+    require_ffmpeg()
+    info = summary(path)
+    dur = float(info.get("duration", 0.0))
+    if dur <= 0.1:
+        return []
+    proc = subprocess.run(
+        ["ffmpeg", "-hide_banner", "-i", str(path), "-vn",
+         "-af", f"silencedetect=noise={noise_db:.1f}dB:d=0.4", "-f", "null", "-"],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
+    )
+    gaps = [float(m.group(1)) for m in re.finditer(r"silence_duration:\s*([\d.]+)", proc.stderr)]
+    if not gaps:
+        return []
+    total_sil = sum(gaps)
+    ratio = total_sil / dur
+    long_gaps = [g for g in gaps if g >= max_gap]
+    issues: list[str] = []
+    if ratio > max_silence_ratio:
+        issues.append(f"dead-air silence {total_sil:.1f}s / {dur:.1f}s ({ratio:.0%} > {max_silence_ratio:.0%}) -> add BGM or Location.ambience")
+    if long_gaps:
+        issues.append(f"{len(long_gaps)} silence gap(s) >= {max_gap:.1f}s (longest {max(long_gaps):.2f}s)")
+    return issues
 
 
 def _extract_audio_16k(src: Path, dst: Path, *, start: float, duration: float) -> Path:

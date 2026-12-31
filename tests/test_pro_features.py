@@ -384,6 +384,93 @@ class ProFeaturesTest(unittest.TestCase):
         self.assertTrue(any("black frames" in x or "frozen video" in x for x in r_bad.issues))
         self.assertTrue(r_ok.passed)
 
+    def test_cinema_polish_grade_ambience_jlcut_and_guardrails(self):
+        from dramaforge.audio import synthesize_episode
+        from dramaforge.qa import check_final_audio
+        from dramaforge.sfx import AMBIENCE_PRESETS, build_ambience_track, synthesize_ambience_preset
+
+        # 1. All procedural ambience presets synthesize valid stereo WAVs
+        amb_cache = self.tmp / "amb_cache"
+        for name in AMBIENCE_PRESETS:
+            wav = synthesize_ambience_preset(name, amb_cache / f"{name}.wav", duration=1.5)
+            self.assertTrue(wav.exists())
+            self.assertTrue(summary(wav)["has_audio"])
+
+        # 2. Configure cinema_warm grade + film_grain + per-location room tone + J-cut / L-cut
+        self.proj.config.spec.color_grade = "cinema_warm"
+        self.proj.config.spec.film_grain = 4
+        (self.proj.root / "project.json").write_text(to_json(self.proj.config), encoding="utf-8")
+        self.proj.bible.locations[0].ambience = "room:office"
+        self.proj.bible.locations[0].ambience_gain_db = -24.0
+        (self.proj.root / "bible.json").write_text(to_json(self.proj.bible), encoding="utf-8")
+        self.proj = Project.load(self.proj.root)
+
+        t1 = _make_clip(self.proj.p("takes", "ep01", "S01", "t01.mp4"), 4.5, audio_mode="speech_clean_tail")
+        t2 = _make_clip(self.proj.p("takes", "ep01", "S02", "t01.mp4"), 4.0, audio_mode="silent")
+        t3 = _make_clip(self.proj.p("takes", "ep01", "S03", "t01.mp4"), 3.0, audio_mode="silent")
+        ep = Episode(
+            number=1,
+            title="電影潤飾與底噪測試",
+            shots=[
+                Shot(id="S01", duration=3.0, size="MCU", kind="t2v", action="進場", location="l01", characters=["c01"],
+                     l_cut=0.5, keep_native_audio=True,
+                     selected_take=t1.relative_to(self.proj.root).as_posix()),
+                Shot(id="S02", duration=3.0, size="MS", kind="t2v", action="接續反應", location="l01", characters=["c01"],
+                     j_cut=0.3, keep_native_audio=False,
+                     lines=[Line(speaker="c01", text="這句提早進來", start=0.1, mode="vo")],
+                     selected_take=t2.relative_to(self.proj.root).as_posix()),
+                Shot(id="S03", duration=3.0, size="MCU", kind="t2v", action="收尾", location="l01", characters=["c01"],
+                     keep_native_audio=False,
+                     selected_take=t3.relative_to(self.proj.root).as_posix()),
+            ],
+        )
+        self.proj.save_episode(ep)
+        ep = self.proj.load_episode(1)
+        self.assertEqual(validate_episode(ep, self.proj.bible, self.proj.config.spec), [])
+
+        # J-cut shifts S02 VO start earlier than S02's visual offset (3.0 + 0.1 - 0.3 = 2.8s)
+        cues = synthesize_episode(self.proj, ep, log=lambda *_: None)
+        s02_cue = next(c for c in cues if c.shot == "S02")
+        self.assertAlmostEqual(s02_cue.start, 2.8, places=2)
+
+        # Ambience track builds and eliminates dead-air silence in final assembled MP4
+        bdir = self.proj.build_dir(1)
+        amb_wav = build_ambience_track(self.proj, ep, ep.duration, bdir)
+        self.assertIsNotNone(amb_wav)
+        out = assemble_episode(self.proj, ep, log=lambda *_: None)
+        self.assertEqual(check_spec(out, self.proj.config.spec), [])
+        self.assertEqual(check_final_audio(out), [])
+
+        # 3. Verify new lint guardrails: zh-CN voice on zh-Hant, f5-tts '！', dead-air risk, mixed upscale
+        self.proj.bible.characters.append(
+            Character(id="c02", name="領班", description="中年男",
+                      voice={"provider": "edge-tts", "voice": "zh-CN-YunyangNeural"})
+        )
+        self.proj.bible.characters.append(
+            Character(id="c03", name="阿明", description="青年男",
+                      voice={"provider": "f5-tts", "voice": "aming"})
+        )
+        self.proj.bible.locations[0].ambience = None
+        (self.proj.root / "bible.json").write_text(to_json(self.proj.bible), encoding="utf-8")
+        self.proj = Project.load(self.proj.root)
+
+        ep_bad = Episode(
+            number=2,
+            title="防雷護欄測試",
+            shots=[
+                Shot(id="S01", duration=4.0, size="MCU", action="喊叫", location="l01", characters=["c03"],
+                     keep_native_audio=False, selected_take="takes/ep02/S01/t01_1080p.mp4",
+                     lines=[Line(speaker="c03", text="太誇張了吧！", start=0.2, mode="vo")]),
+                Shot(id="S02", duration=4.0, size="MCU", action="未升級", location="l01", characters=["c02"],
+                     keep_native_audio=False, selected_take="takes/ep02/S02/t01.mp4"),
+            ],
+        )
+        warns = lint_episode(self.proj, ep_bad)
+        self.assertTrue(any("Mainland edge-tts voice" in w for w in warns))
+        self.assertTrue(any("f5-tts line" in w and "!" in w for w in warns))
+        self.assertTrue(any("dead-air silence gaps" in w for w in warns))
+        self.assertTrue(any("is not upscaled" in w for w in warns))
+
 
 if __name__ == "__main__":
     unittest.main()

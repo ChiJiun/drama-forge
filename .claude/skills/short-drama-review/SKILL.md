@@ -17,7 +17,7 @@ license: MIT
 | 劇本 | 編劇的原稿，任何格式都可以 | 無 |
 | 分鏡 | `templates/script-template.md` 格式的稿，或 `episodes/epNN.shots.json` | `python -m dramaforge import 新資料夾 分鏡.md`，再跑 `python -m dramaforge validate 新資料夾 -e N` |
 | 片段 | `takes/epNN/SNN/` | 先跑 `python -m dramaforge qa 專案 -e N --backend heuristic`（可加 `--asr`／`--vision`），再跑 `python -m dramaforge review 專案 -e N` 照下面「審片段」 |
-| 成片 | `out/epNN_final.mp4` | `python -m dramaforge check 影片` |
+| 成片 | `out/epNN_final.mp4` | `python -m dramaforge check 影片 專案`（含規格與 `check_final_audio` 死寂空拍偵測） |
 
 ## 劇本
 

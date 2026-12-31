@@ -79,8 +79,10 @@ def synthesize_episode(project: Project, ep: Episode, log=print) -> list[Cue]:
         shot_end = offs[shot.id] + shot.duration
         lines = sorted(shot.lines, key=lambda ln: ln.start)
         for i, ln in enumerate(lines):
-            start = offs[shot.id] + ln.start
-            nxt = offs[shot.id] + lines[i + 1].start if i + 1 < len(lines) else shot_end
+            lead = shot.j_cut if ln.mode == "vo" else 0.0
+            start = max(0.0, offs[shot.id] + ln.start - lead)
+            nxt_lead = shot.j_cut if (i + 1 < len(lines) and lines[i + 1].mode == "vo") else 0.0
+            nxt = max(0.0, offs[shot.id] + lines[i + 1].start - nxt_lead) if i + 1 < len(lines) else shot_end
             if ln.mode == "vo":
                 prov_name, voice, wav, meta, key, recorded = _voice_line(project, ep, shot, i, ln)
                 if not recorded:

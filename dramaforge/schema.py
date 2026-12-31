@@ -20,6 +20,7 @@ from typing import Any
 
 SHOT_SIZES = {"ECU", "CU", "MCU", "MS", "MLS", "LS", "ELS", "OTS", "POV", "INSERT"}
 SHOT_KINDS = {"t2v", "i2v", "ref2v", "frames2v", "extend", "still"}
+COLOR_GRADES = {"none", "film_neutral", "cinema_warm", "cinema_cool", "noir_teal"}
 
 
 class SchemaError(ValueError):
@@ -42,6 +43,9 @@ class OutputSpec:
     subtitle_font: str = "Noto Sans TC"
     subtitle_font_size: int = 64
     subtitle_margin_v: int = 520  # px from bottom: keeps lines above the app's button area
+    color_grade: str = "none"  # global cinema grade preset applied before subtitles
+    lut_file: str | None = None  # optional relative path to a .cube 3D LUT
+    film_grain: int = 0  # subtle 35mm grain (0=off; 3-5 unifies AI shots without muddying detail)
 
 
 @dataclass
@@ -108,6 +112,8 @@ class Location:
     name: str
     description: str
     ref_images: list[str] = field(default_factory=list)
+    ambience: str | None = None  # relative audio path or "room:indoor|office|wind|hum|city"
+    ambience_gain_db: float = -28.0  # low-level continuous room tone to prevent dead silence
 
 
 @dataclass
@@ -203,6 +209,8 @@ class Shot:
     # for overhead/tight shots where a frontal plate locks the backdrop), or a relative path
     # to an angle-specific plate (e.g. "refs/l01_topdown.png").
     location_plate: str | None = None
+    j_cut: float = 0.0  # seconds this shot's VO leads before the visual cut (e.g. 0.25-0.4)
+    l_cut: float = 0.0  # seconds this shot's native audio trails past the visual cut into the next shot
     notes: str = ""
     # filled by the pipeline
     selected_take: str | None = None
@@ -268,6 +276,10 @@ def validate_episode(ep: Episode, bible: Bible, spec: OutputSpec) -> list[str]:
             problems.append(f"{where}: duration must be > 0")
         if s.gen_seconds is not None and s.gen_seconds < s.duration:
             problems.append(f"{where}: gen_seconds < duration")
+        if s.j_cut < 0:
+            problems.append(f"{where}: j_cut must be >= 0")
+        if s.l_cut < 0:
+            problems.append(f"{where}: l_cut must be >= 0")
         try:
             bible.location(s.location)
         except SchemaError as e:
@@ -317,6 +329,10 @@ def validate_episode(ep: Episode, bible: Bible, spec: OutputSpec) -> list[str]:
                 problems.append(f"ep{ep.number:02d}: bgm_segment end_shot {seg.end_shot!r} not in episode")
             elif ids.index(seg.end_shot) < ids.index(seg.start_shot):
                 problems.append(f"ep{ep.number:02d}: bgm_segment end_shot {seg.end_shot!r} before start_shot {seg.start_shot!r}")
+    if spec.color_grade not in COLOR_GRADES:
+        problems.append(f"spec: color_grade {spec.color_grade!r} not in {sorted(COLOR_GRADES)}")
+    if not (0 <= spec.film_grain <= 20):
+        problems.append(f"spec: film_grain {spec.film_grain} must be between 0 and 20")
     d = ep.duration
     if not (spec.min_seconds <= d <= spec.max_seconds):
         problems.append(

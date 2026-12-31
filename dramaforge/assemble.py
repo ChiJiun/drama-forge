@@ -9,12 +9,20 @@ import os
 import subprocess
 from pathlib import Path
 
-from .audio import synthesize_episode, write_ass, write_srt
+from .audio import shot_offsets, synthesize_episode, write_ass, write_srt
 from .ledger import Ledger
 from .media import MediaError, letterbox, require_ffmpeg, summary
 from .project import Project
 from .schema import Episode, OutputSpec
-from .sfx import build_bgm_track, build_sfx_track
+from .sfx import build_ambience_track, build_bgm_track, build_sfx_track
+
+_COLOR_GRADE_FILTERS: dict[str, str] = {
+    "none": "",
+    "film_neutral": "eq=contrast=1.04:saturation=0.96:gamma=1.01,colorbalance=rs=-0.01:gs=0.0:bs=0.02:rh=0.01:gh=0.0:bh=-0.01",
+    "cinema_warm": "eq=contrast=1.06:saturation=0.95:gamma=1.02,colorbalance=rs=0.02:gs=0.0:bs=-0.02:rm=0.02:gm=0.01:bm=-0.02:rh=0.03:gh=0.01:bh=-0.02",
+    "cinema_cool": "eq=contrast=1.06:saturation=0.92:gamma=1.0,colorbalance=rs=-0.02:gs=0.01:bs=0.03:rm=-0.01:gm=0.0:bm=0.02:rh=-0.01:gh=0.0:bh=0.02",
+    "noir_teal": "eq=contrast=1.10:saturation=0.88:gamma=0.98,colorbalance=rs=-0.03:gs=0.01:bs=0.04:rm=-0.01:gm=0.0:bm=0.02:rh=0.03:gh=0.01:bh=-0.02",
+}
 
 
 def _run(cmd: list[str], cwd: Path | None = None) -> None:
@@ -82,6 +90,58 @@ def build_vo_track(cues, total: float, dst: Path) -> Path:
     return dst
 
 
+def _ffmpeg_filter_path(path: Path) -> str:
+    """Escape a file path for ffmpeg filtergraph arguments (handles Windows drive colons)."""
+    return path.resolve().as_posix().replace(":", r"\:").replace("'", r"\'")
+
+
+def build_native_audio_track(project: Project, ep: Episode, total: float, bdir: Path) -> Path | None:
+    """Build an overlapping native-audio track when any shot uses `l_cut > 0`."""
+    if not any(s.l_cut > 0 and s.keep_native_audio for s in ep.shots):
+        return None
+    offs = shot_offsets(ep)
+    items: list[tuple[float, Path, float, float, float]] = []  # (at, src, trim_start, dur, fade_out)
+    for s in ep.shots:
+        if not s.keep_native_audio or not s.selected_take:
+            continue
+        src = project.resolve(s.selected_take)
+        info = summary(src)
+        if not info.get("has_audio", False):
+            continue
+        avail = max(0.05, info["duration"] - s.trim_start)
+        want = min(s.duration + s.l_cut, avail, max(0.05, total - offs[s.id]))
+        fade_out = min(0.15, s.l_cut / 2) if s.l_cut > 0.03 else min(0.015, want / 4)
+        items.append((offs[s.id], src, s.trim_start, want, fade_out))
+    dst = bdir / "native_lcut.wav"
+    if not items:
+        _run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i",
+              "anullsrc=channel_layout=stereo:sample_rate=48000", "-t", f"{total:.3f}", str(dst)])
+        return dst
+    cmd = ["ffmpeg", "-y", "-loglevel", "error",
+           "-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000"]
+    for _, src, _, _, _ in items:
+        cmd += ["-i", str(src)]
+    parts = [f"[0:a]atrim=0:{total:.3f},aformat=channel_layouts=stereo[base]"]
+    labels = ["[base]"]
+    for i, (at, _, ts, dur, fo) in enumerate(items, start=1):
+        fi = min(0.015, dur / 4)
+        fo_st = max(0.0, dur - fo)
+        ms = max(0, int(round(at * 1000)))
+        parts.append(
+            f"[{i}:a]atrim=start={ts:.3f}:duration={dur:.3f},asetpts=PTS-STARTPTS,"
+            f"aresample=48000,aformat=channel_layouts=stereo,"
+            f"afade=t=in:st=0:d={fi:.3f},afade=t=out:st={fo_st:.3f}:d={fo:.3f},"
+            f"adelay={ms}|{ms}[nl{i}]"
+        )
+        labels.append(f"[nl{i}]")
+    parts.append(f"{''.join(labels)}amix=inputs={len(labels)}:normalize=0:dropout_transition=0,"
+                 f"aformat=channel_layouts=stereo,apad,atrim=0:{total:.3f}[out]")
+    cmd += ["-filter_complex", ";".join(parts), "-map", "[out]", "-c:a", "pcm_s16le",
+            "-ar", "48000", "-ac", "2", str(dst)]
+    _run(cmd)
+    return dst
+
+
 def held_seconds(project: Project, shot) -> float:
     """How long the last frame has to stand still because the clip is too short for its shot (0: not at all)."""
     try:
@@ -122,12 +182,19 @@ def assemble_episode(project: Project, ep: Episode, *, fontsdir: str | None = No
     ass = write_ass(cues, spec, bdir / "subs.ass")
     write_srt(cues, bdir / "subs.srt")
 
-    # 4) optional SFX layer + single or multi-segment BGM, then final mix + burn-in
+    # 4) optional L-cut native track, SFX layer, per-location room tone, and BGM, then final mix + grade + burn-in
     out = project.p("out", f"ep{ep.number:02d}_final.mp4")
+    lcut_wav = build_native_audio_track(project, ep, total, bdir)
     sfx_wav = build_sfx_track(project, ep, total, bdir)
+    amb_wav = build_ambience_track(project, ep, total, bdir)
     bgm_info = build_bgm_track(project, ep, total, bdir)
     cmd = ["ffmpeg", "-y", "-loglevel", "error", "-i", picture.name, "-i", vo.name]
     next_idx = 2
+    nat_src = "[0:a]"
+    if lcut_wav is not None:
+        cmd += ["-i", str(lcut_wav)]
+        nat_src = f"[{next_idx}:a]"
+        next_idx += 1
     bgm_idx: int | None = None
     bgm_premixed = False
     if bgm_info is not None:
@@ -137,40 +204,70 @@ def assemble_episode(project: Project, ep: Episode, *, fontsdir: str | None = No
         cmd += ["-i", str(bgm_path)]
         bgm_idx = next_idx
         next_idx += 1
+    amb_idx: int | None = None
+    if amb_wav is not None:
+        cmd += ["-i", str(amb_wav)]
+        amb_idx = next_idx
+        next_idx += 1
     sfx_idx: int | None = None
     if sfx_wav is not None:
         cmd += ["-i", str(sfx_wav)]
         sfx_idx = next_idx
         next_idx += 1
 
+    v_filters: list[str] = []
+    if spec.lut_file:
+        lut_path = project.resolve(spec.lut_file)
+        if lut_path is None or not lut_path.exists():
+            raise MediaError(f"LUT file not found: {spec.lut_file}")
+        v_filters.append(f"lut3d=file='{_ffmpeg_filter_path(lut_path)}'")
+    elif spec.color_grade and spec.color_grade != "none":
+        grade_f = _COLOR_GRADE_FILTERS.get(spec.color_grade, "")
+        if grade_f:
+            v_filters.append(grade_f)
+    if spec.film_grain > 0:
+        v_filters.append(f"noise=alls={spec.film_grain}:allf=t+u")
     sub_filter = f"ass={ass.name}" + (f":fontsdir={fontsdir}" if fontsdir else "")
+    v_filters.append(sub_filter)
     has_vo = any(c.audio is not None for c in cues)
-    fc = [f"[0:v]{sub_filter}[v]"]
+    fc = [f"[0:v]{','.join(v_filters)}[v]"]
     mix_labels: list[str] = []
 
     if has_vo:
-        split = 3 if bgm_idx is not None else 2
+        split = 2 + (1 if bgm_idx is not None else 0) + (1 if amb_idx is not None else 0)
         fc += [f"[1:a]asplit={split}[vo]" + "".join(f"[sc{i}]" for i in range(split - 1)),
-               "[0:a]volume=-6dB[nat0]",
+               f"{nat_src}volume=-6dB[nat0]",
                "[nat0][sc0]sidechaincompress=threshold=0.03:ratio=6:attack=15:release=350[nat]"]
         mix_labels += ["[vo]", "[nat]"]
+        sc_cursor = 1
         if bgm_idx is not None:
             gain_part = "" if bgm_premixed else f",volume={ep.bgm_gain_db}dB"
             fc += [f"[{bgm_idx}:a]aresample=48000,aformat=channel_layouts=stereo{gain_part},"
                    f"atrim=0:{total:.3f}[bg0]",
-                   "[bg0][sc1]sidechaincompress=threshold=0.03:ratio=8:attack=15:release=500[bg]"]
+                   f"[bg0][sc{sc_cursor}]sidechaincompress=threshold=0.03:ratio=8:attack=15:release=500[bg]"]
             mix_labels.append("[bg]")
+            sc_cursor += 1
+        if amb_idx is not None:
+            fc += [f"[{amb_idx}:a]aresample=48000,aformat=channel_layouts=stereo,atrim=0:{total:.3f}[amb0]",
+                   f"[amb0][sc{sc_cursor}]sidechaincompress=threshold=0.03:ratio=3:attack=20:release=400[amb]"]
+            mix_labels.append("[amb]")
     elif bgm_idx is not None:
         # Native-dialogue episode with BGM: keep native audio full-scale and duck BGM against it
         gain_part = "" if bgm_premixed else f",volume={ep.bgm_gain_db}dB"
-        fc += ["[0:a]asplit=2[nat][sc0]",
+        fc += [f"{nat_src}asplit=2[nat][sc0]",
                f"[{bgm_idx}:a]aresample=48000,aformat=channel_layouts=stereo{gain_part},"
                f"atrim=0:{total:.3f}[bg0]",
                "[bg0][sc0]sidechaincompress=threshold=0.03:ratio=6:attack=15:release=450[bg]"]
         mix_labels += ["[nat]", "[bg]"]
+        if amb_idx is not None:
+            fc.append(f"[{amb_idx}:a]aresample=48000,aformat=channel_layouts=stereo,atrim=0:{total:.3f}[amb]")
+            mix_labels.append("[amb]")
     else:
-        fc.append("[0:a]aformat=channel_layouts=stereo[nat]")
+        fc.append(f"{nat_src}aformat=channel_layouts=stereo[nat]")
         mix_labels.append("[nat]")
+        if amb_idx is not None:
+            fc.append(f"[{amb_idx}:a]aresample=48000,aformat=channel_layouts=stereo,atrim=0:{total:.3f}[amb]")
+            mix_labels.append("[amb]")
 
     if sfx_idx is not None:
         fc.append(f"[{sfx_idx}:a]aresample=48000,aformat=channel_layouts=stereo,atrim=0:{total:.3f}[sfx]")

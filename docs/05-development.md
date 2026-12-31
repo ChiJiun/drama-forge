@@ -97,6 +97,12 @@ python -m dramaforge archive myshow             # 過程檔 zip
   - `flow_batch.py` / `cli.py`：新增 `dramaforge flow <proj> watch` 自動監看下載資料夾並跳過 `.crdownload`/寫入中暫存檔自動入庫；`--shots`、`--angles`、`--only` 同步支援 PowerShell 免引號陣列輸入。
   - `qa.py` / `cli.py`：新增 `dramaforge qa <proj> -e 1 [--asr] [--vision] [--backend auto|heuristic|whisper|gemini] [--apply]`，離線即可用 ffmpeg 偵測原生對白無聲與尾音截斷，並可接本機 Whisper ASR 與 Gemini Vision 自動審片，搭配 `--apply` 自動退回不合格鏡頭。
   - `.claude/skills/`：同步更新 `short-drama-art`、`short-drama-storyboard`、`short-drama-review`，納入多角度場景、跨造型鎖臉、字卡配額、Match-Cut 軸線鎖定與原生對白聽審門檻。
+- 2026-12-31 業內實戰與 EP01 深度檢討升級（對標紅果／Flova 成片質感）：
+  - `schema.py` / `assemble.py`：`OutputSpec` 新增全域電影調色預設（`color_grade`: `film_neutral`/`cinema_warm`/`cinema_cool`/`noir_teal`）、自訂 `.cube` LUT（`lut_file`）與微幅 35mm 底片顆粒（`film_grain`），於燒錄字幕前統一套用，消除 AI 片段接縫感並保持字幕銳利。
+  - `schema.py` / `sfx.py` / `assemble.py`：`Location` 新增 `ambience`（5 種免外部素材離線程序化環境底噪 `room:indoor|office|wind|hum|city` 或自訂音檔）與 `ambience_gain_db`，依場景自動跨鏡無縫鋪底並於 VO 時側鏈閃避，根除數位死寂。
+  - `schema.py` / `audio.py` / `assemble.py`：`Shot` 新增 `j_cut`（VO 提早進聲）與 `l_cut`（原生音軌延續至下一鏡反應畫面），內建電影級聲音交疊剪輯。
+  - `lint.py` / `qa.py` / `cli.py`：`lint_episode` 新增 4 項防雷檢查（繁中專案誤用 `zh-CN-*` 語音、`f5-tts` 驚嘆號飄聲風險、無 BGM＋無底噪死寂風險、混用未升 1080p 片段）；`qa.py` 新增離線 `check_final_audio()` 並在 `build`/`check` 自動提示死寂空拍。
+  - `tests/test_pro_features.py`：新增 `test_cinema_polish_grade_ambience_jlcut_and_guardrails` 驗證調色、顆粒、環境底噪、J/L-Cut、死寂偵測與防雷護欄。
 
 ## 5. 最大的痛點：檔案搬運
 

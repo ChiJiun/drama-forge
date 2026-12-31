@@ -17,6 +17,12 @@
    - 透過純離線 ffmpeg `blackdetect=d=0.2:pix_th=0.10` 與 `freezedetect=n=0.003:d=1.0`，在拼接前揪出黑幀閃屏與畫面卡死。
 6. **草稿定案升級鐵律與三環檢查（`short-drama-review`）**（來源：[Late 2026 AI Video 實測](https://medium.com/the-low-end-disruptor/the-state-of-ai-video-generation-in-late-2026-tools-costs-and-workflows-tested-for-18-faf4578d3432)、[videomaker.cc](https://videomaker.cc/ai-short-drama-character-consistency/)）
    - 360p／480p 草稿定案後絕不用同 prompt 重跑高畫質（重跑相似度僅約 0.59），一律走 Upscale 或 Edit 通道；審片落實臉孔／服裝／空間方向三環檢查。
+7. **統一電影調色／LUT＋微幅 35mm 底片顆粒（`OutputSpec.color_grade` / `lut_file` / `film_grain`）**（來源：[Cuta AI 製片全流程指南 Dec 2026](https://cuta.app/blog/ai-filmmaking-guide-storyboards-to-final-cut)）
+   - 在燒錄字幕前對全片統一套用電影調色 preset（`film_neutral`/`cinema_warm`/`cinema_cool`/`noir_teal`）或自訂 `.cube` LUT，搭配 `3`–`5` 微幅顆粒，消除不同批次 AI 片段的色溫與銳利度接縫感。
+8. **分場連續環境底噪與成片死寂偵測（`Location.ambience` + `qa.check_final_audio`）**（來源：[紅果／短影音節奏實戰 Oct–Dec 2026](https://www.aretedigitalsocial.com/single-post/2026-%E7%88%86%E6%AC%BE%E7%9F%AD%E5%BD%B1%E9%9F%B3%EF%BC%88reels-shorts-tiktok%EF%BC%89%E8%85%B3%E6%9C%AC%E5%85%AC%E5%BC%8F%EF%BC%9A%E6%8E%8C%E6%8F%A1%E3%80%8C%E9%BB%83%E9%87%91%E5%89%8D-3-%E7%A7%92%E8%85%A6%E6%B4%9E-hook-%E7%A5%9E%E8%BD%89%E6%8A%98%E3%80%8D%E7%9A%84%E7%99%BE%E8%90%AC%E6%B5%81%E9%87%8F%E5%AF%86%E7%A2%BC) & EP01 實測檢討）
+   - 內建 5 種離線程序化環境底噪（`room:indoor|office|wind|hum|city`），依場景自動跨鏡無縫鋪底；並在 `build`/`check` 自動掃描成片靜音斷層（`>= 1.0s` 或死寂佔比 `> 15%`）。
+9. **J-Cut / L-Cut 聲音交疊與防雷護欄（`Shot.j_cut` / `Shot.l_cut` + `lint.py`）**（來源：[vargHQ/skills cuts.md](https://github.com/vargHQ/skills/blob/main/varg-video-edit-library/references/cuts.md)、[Cuta Dec 2026](https://cuta.app/blog/ai-filmmaking-guide-storyboards-to-final-cut)）
+   - 支援 VO 提早進聲（`j_cut`）與原生音軌尾音延續（`l_cut`）；`lint.py` 自動攔截繁中專案誤用 `zh-CN-*` 語音、`f5-tts` 驚嘆號飄聲、無 BGM＋無底噪死寂風險、以及混用未升級 1080p 鏡頭。
 
 ## 二、值得長期參考與外掛的熱門開源專案（2026 年 12 月）
 

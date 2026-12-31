@@ -4,7 +4,7 @@ from __future__ import annotations
 from .audio import READ_RATE
 from .project import Project
 from .schema import Episode
-from .sfx import SFX_PRESETS, is_preset, preset_name
+from .sfx import AMBIENCE_PRESETS, SFX_PRESETS, ambience_preset_name, is_ambience_preset, is_preset, preset_name
 
 # Gemini Omni Flash 1.2 (and Flow): up to 3 reference images per character, 2 characters.
 OMNI_MAX_CHARS, OMNI_MAX_PER_CHAR = 2, 3
@@ -17,12 +17,19 @@ def lint_episode(project: Project, ep: Episode) -> list[str]:
     warn: list[str] = []
     b = project.bible
     omni_like = any(p in {"gemini-omni", "flow", "gemini-app"} for p in project.config.video_providers)
+    lang = (project.config.language or "").lower()
+    is_tw_project = lang.startswith("zh-hant") or "tw" in lang
     for c in b.characters:
         for r in c.ref_images:
             if not project.resolve(r).exists():
                 warn.append(f"bible/{c.id}: ref image missing: {r} (run `refs` or fix the path)")
-        if not c.voice.get("voice"):
+        v_name = str(c.voice.get("voice") or "")
+        v_prov = str(c.voice.get("provider") or "")
+        if not v_name:
             warn.append(f"bible/{c.id}: no fixed voice set (voice consistency is scored)")
+        elif is_tw_project and v_prov == "edge-tts" and v_name.lower().startswith("zh-cn-"):
+            warn.append(f"bible/{c.id}: uses Mainland edge-tts voice {v_name!r} on a {project.config.language} project -> "
+                        "switch to zh-TW-HsiaoChenNeural / zh-TW-HsiaoYuNeural / zh-TW-YunJheNeural")
     # Detect potential cross-outfit / cross-age variants that forgot `base_character` face lock
     by_suffix: dict[str, list[str]] = {}
     for c in b.characters:
@@ -36,6 +43,13 @@ def lint_episode(project: Project, ep: Episode) -> list[str]:
         for r in loc.ref_images:
             if not project.resolve(r).exists():
                 warn.append(f"bible/{loc.id}: ref image missing: {r}")
+        if loc.ambience:
+            if is_ambience_preset(loc.ambience):
+                if ambience_preset_name(loc.ambience) not in AMBIENCE_PRESETS:
+                    warn.append(f"bible/{loc.id}: unknown ambience preset {loc.ambience!r} "
+                                f"(available: {', '.join(sorted(AMBIENCE_PRESETS))})")
+            elif not project.resolve(loc.ambience).exists():
+                warn.append(f"bible/{loc.id}: ambience audio file missing: {loc.ambience}")
 
     still_shots = []
     run_loc: str | None = None
@@ -80,6 +94,10 @@ def lint_episode(project: Project, ep: Episode) -> list[str]:
                 n = len(b.character(cid).ref_images)
                 if n > OMNI_MAX_PER_CHAR:
                     warn.append(f"{where}: {cid} has {n} refs; Omni/Flow uses 3 per character")
+        if s.j_cut > 1.5 or (s.j_cut > 0 and s.j_cut >= s.duration):
+            warn.append(f"{where}: j_cut {s.j_cut}s is unusually large (typical range: 0.2-0.5s)")
+        if s.l_cut > 1.5:
+            warn.append(f"{where}: l_cut {s.l_cut}s is unusually large (typical range: 0.3-1.0s)")
         for ln in s.lines:
             est = len(ln.text) / READ_RATE
             if ln.start + est > s.duration + 0.3:
@@ -89,16 +107,34 @@ def lint_episode(project: Project, ep: Episode) -> list[str]:
                     and ln.speaker in s.characters and b.character(ln.speaker).show_face:
                 warn.append(f"{where}: {ln.speaker} speaks as voice-over in a {s.size}; viewers expect "
                             "lips to move -> use mode 'native', or frame from behind / off-face")
+            if ln.mode == "vo" and ln.speaker != "narrator":
+                sp_prov = b.character(ln.speaker).voice.get("provider")
+                spoken = ln.spoken_text or ln.text
+                if sp_prov == "f5-tts" and ("!" in spoken or "！" in spoken):
+                    warn.append(f"{where}: f5-tts line '{ln.text[:12]}…' contains '!'/'！' "
+                                "(known to trigger voice/pitch drift -> soften punctuation in spoken_text)")
 
+    has_any_ambience = any((b.location(s.location).ambience or "").strip() for s in ep.shots)
     if still_shots:
         still_sec = sum(s.duration for s in still_shots)
         if len(still_shots) > MAX_STILL_COUNT or (ep.duration > 0 and still_sec / ep.duration > MAX_STILL_RATIO):
             warn.append(f"ep{ep.number:02d}: {len(still_shots)} textcard shots ({still_sec:.1f}s / "
                         f"{(still_sec / max(ep.duration, 1e-6)) * 100:.0f}% of episode) exceed the pacing budget "
                         f"(<= {MAX_STILL_COUNT} cards and <= {int(MAX_STILL_RATIO * 100)}%)")
-        if not ep.bgm and not ep.bgm_segments:
+        if not ep.bgm and not ep.bgm_segments and not has_any_ambience:
             warn.append(f"ep{ep.number:02d}: has {len(still_shots)} silent textcard shot(s) with no `bgm`; "
-                        "add a licensed BGM track to avoid dead-air drops on cuts")
+                        "add a licensed BGM track or Location.ambience to avoid dead-air drops on cuts")
+    elif not ep.bgm and not ep.bgm_segments and not has_any_ambience \
+            and any(not s.keep_native_audio for s in ep.shots):
+        warn.append(f"ep{ep.number:02d}: muted native audio with no `bgm` and no Location.ambience -> "
+                    "high risk of dead-air silence gaps (set Location.ambience='room:indoor' or add BGM)")
+
+    motion_takes = [(s.id, s.selected_take) for s in ep.shots if s.kind != "still" and s.selected_take]
+    if project.config.flow_upscale and any("_1080p" in t for _, t in motion_takes):
+        for sid, tk in motion_takes:
+            if "_1080p" not in tk:
+                warn.append(f"ep{ep.number:02d}/{sid}: selected_take ({tk}) is not upscaled while other shots "
+                            f"use {project.config.flow_upscale} -> run `flow upscale` for consistent sharpness")
 
     for seg in ep.bgm_segments:
         f = (seg.file or "").strip()
@@ -108,6 +144,8 @@ def lint_episode(project: Project, ep: Episode) -> list[str]:
         warn.append(f"ep{ep.number:02d}: voice-over lines, but no voice service is set (tts_providers is only 'mock', "
                     "a test sound)")
     spec = project.config.spec
+    if spec.lut_file and not project.resolve(spec.lut_file).exists():
+        warn.append(f"spec: lut_file missing: {spec.lut_file}")
     if abs(ep.duration - spec.target_seconds) > 6:
         warn.append(f"ep{ep.number:02d}: {ep.duration:.1f}s is far from the {spec.target_seconds}s target")
     return warn

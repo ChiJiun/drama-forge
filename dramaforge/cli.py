@@ -41,7 +41,7 @@ from .audio import fit_durations
 from .board import build_board
 from .flow_batch import apply_upscales, cards_to_move, flow_status, ingest, load_cards, make_upscale_cards, move_cards, \
     todo, upscaled, watch_ingest
-from .qa import qa_episode
+from .qa import check_final_audio, qa_episode
 from .lint import lint_episode
 from .generate import committed_cost, existing_takes, generate_episode
 from .ledger import Ledger
@@ -418,6 +418,9 @@ def cmd_build(a):
         out = assemble_episode(p, ep, fontsdir=a.fontsdir)
         issues = check_spec(out, p.config.spec)
         print("  spec:", "OK" if not issues else "; ".join(issues))
+        audio_issues = check_final_audio(out)
+        if audio_issues:
+            print("  audio warn:", "; ".join(audio_issues))
 
 
 def cmd_poc(a):
@@ -518,6 +521,9 @@ def cmd_check(a):
     spec = Project.load(a.project).config.spec if a.project else OutputSpec()
     issues = check_spec(Path(a.file), spec)
     print("OK" if not issues else "\n".join(issues))
+    audio_issues = check_final_audio(Path(a.file))
+    if audio_issues:
+        print("audio warn: " + "; ".join(audio_issues))
     sys.exit(1 if issues else 0)
 
 

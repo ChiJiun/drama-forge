@@ -32,12 +32,28 @@ SFX_PRESETS: dict[str, str] = {
     "click": "sharp UI / badge scan / shutter click",
 }
 
+AMBIENCE_PRESETS: dict[str, str] = {
+    "indoor": "soft warm interior room tone (pink-filtered air)",
+    "office": "quiet office HVAC + subtle fluorescent hum",
+    "wind": "subtle outdoor / rooftop night breeze",
+    "hum": "low sterile hospital / sci-fi room hum",
+    "city": "distant urban street / night traffic bed",
+}
+
 
 def is_preset(sound: str) -> bool:
     return sound.strip().lower().startswith("preset:")
 
 
 def preset_name(sound: str) -> str:
+    return sound.strip().split(":", 1)[1].strip().lower()
+
+
+def is_ambience_preset(sound: str) -> bool:
+    return sound.strip().lower().startswith("room:")
+
+
+def ambience_preset_name(sound: str) -> str:
     return sound.strip().split(":", 1)[1].strip().lower()
 
 
@@ -291,3 +307,104 @@ def build_bgm_track(project: Project, ep: Episode, total: float, bdir: Path) -> 
             raise MediaError(f"BGM file not found: {ep.bgm}")
         return p, False
     return None
+
+
+def synthesize_ambience_preset(name: str, dst: Path, *, duration: float = 4.0) -> Path:
+    """Generate a seamless loopable 48kHz stereo room-tone WAV (cached on disk)."""
+    key = name.strip().lower()
+    if key not in AMBIENCE_PRESETS:
+        raise MediaError(f"unknown ambience preset {name!r} (available: {', '.join(sorted(AMBIENCE_PRESETS))})")
+    if dst.exists():
+        return dst
+    rng = random.Random(101 + sum(ord(c) for c in key))
+    sr = SAMPLE_RATE
+    n = max(sr, int(sr * duration))
+    # Simple Paul Kellet pink-noise filter + optional subtle room tone
+    b0 = b1 = b2 = lp = 0.0
+    raw: list[float] = []
+    for i in range(n):
+        t = i / sr
+        white = rng.uniform(-1.0, 1.0)
+        b0 = 0.99765 * b0 + white * 0.0990460
+        b1 = 0.96300 * b1 + white * 0.2965164
+        b2 = 0.57000 * b2 + white * 1.0526913
+        pink = (b0 + b1 + b2 + white * 0.1848) * 0.12
+        lp += 0.035 * (pink - lp)
+        if key == "indoor":
+            val = 0.55 * pink + 0.45 * lp
+        elif key == "office":
+            hum = 0.06 * math.sin(2 * math.pi * 60.0 * t) + 0.03 * math.sin(2 * math.pi * 120.0 * t)
+            val = 0.45 * pink + 0.45 * lp + hum
+        elif key == "wind":
+            swell = 0.65 + 0.35 * math.sin(2 * math.pi * 0.25 * t)
+            val = swell * (0.30 * pink + 0.70 * lp)
+        elif key == "hum":
+            hum = 0.14 * math.sin(2 * math.pi * 60.0 * t) + 0.07 * math.sin(2 * math.pi * 120.0 * t)
+            val = 0.25 * pink + 0.55 * lp + hum
+        else:  # city
+            mod = 0.8 + 0.2 * math.sin(2 * math.pi * 0.5 * t)
+            val = mod * (0.35 * pink + 0.65 * lp)
+        raw.append(val)
+    # Crossfade the tail into the head so `-stream_loop -1` has zero clicks
+    xf = min(int(sr * 0.25), n // 4)
+    for i in range(xf):
+        w = i / xf
+        raw[i] = raw[i] * w + raw[n - xf + i] * (1.0 - w)
+    return _write_stereo_wav(dst, raw[:n - xf])
+
+
+def resolve_ambience(project: Project, sound: str, cache_dir: Path) -> Path:
+    if is_ambience_preset(sound):
+        name = ambience_preset_name(sound)
+        return synthesize_ambience_preset(name, cache_dir / f"amb_{name}.wav")
+    p = project.resolve(sound)
+    if p is None or not p.exists():
+        raise MediaError(f"ambience audio file not found: {sound}")
+    return p
+
+
+def build_ambience_track(project: Project, ep: Episode, total: float, bdir: Path) -> Path | None:
+    """Stitch continuous per-location room tone across shots so cuts never drop into dead digital silence."""
+    offs = shot_offsets(ep)
+    cache_dir = bdir / "sfx_cache"
+    spans: list[tuple[str, float, float, float]] = []  # (amb_spec, gain_db, start_s, end_s)
+    for s in ep.shots:
+        loc = project.bible.location(s.location)
+        amb = (loc.ambience or "").strip()
+        if not amb:
+            continue
+        st = offs[s.id]
+        en = st + s.duration
+        if spans and spans[-1][0] == amb and abs(spans[-1][1] - loc.ambience_gain_db) < 0.01 and abs(spans[-1][3] - st) < 0.02:
+            prev_amb, prev_gain, prev_st, _ = spans[-1]
+            spans[-1] = (prev_amb, prev_gain, prev_st, en)
+        else:
+            spans.append((amb, loc.ambience_gain_db, st, en))
+    if not spans:
+        return None
+    dst = bdir / "ambience.wav"
+    cmd = ["ffmpeg", "-y", "-loglevel", "error",
+           "-f", "lavfi", "-i", f"anullsrc=channel_layout=stereo:sample_rate={SAMPLE_RATE}"]
+    for amb, _, _, _ in spans:
+        wav = resolve_ambience(project, amb, cache_dir)
+        cmd += ["-stream_loop", "-1", "-i", str(wav)]
+    parts = [f"[0:a]atrim=0:{total:.3f},aformat=channel_layouts=stereo[base]"]
+    labels = ["[base]"]
+    for i, (_, gain_db, st, en) in enumerate(spans, start=1):
+        dur = max(0.05, en - st)
+        fade = min(0.35, dur / 2)
+        fo_st = max(0.0, dur - fade)
+        ms = max(0, int(round(st * 1000)))
+        parts.append(
+            f"[{i}:a]aresample={SAMPLE_RATE},aformat=channel_layouts=stereo,"
+            f"atrim=0:{dur:.3f},asetpts=PTS-STARTPTS,volume={gain_db:.2f}dB,"
+            f"afade=t=in:st=0:d={fade:.3f},afade=t=out:st={fo_st:.3f}:d={fade:.3f},"
+            f"adelay={ms}|{ms}[am{i}]"
+        )
+        labels.append(f"[am{i}]")
+    parts.append(f"{''.join(labels)}amix=inputs={len(labels)}:normalize=0:dropout_transition=0,"
+                 f"aformat=channel_layouts=stereo,apad,atrim=0:{total:.3f}[out]")
+    cmd += ["-filter_complex", ";".join(parts), "-map", "[out]", "-c:a", "pcm_s16le",
+            "-ar", str(SAMPLE_RATE), "-ac", "2", str(dst)]
+    _run_ffmpeg(cmd)
+    return dst
