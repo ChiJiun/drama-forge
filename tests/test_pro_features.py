@@ -340,6 +340,50 @@ class ProFeaturesTest(unittest.TestCase):
         meta = (self.proj.audio_dir(1) / "S02_L01.txt").read_text(encoding="utf-8")
         self.assertIn("編號九十八號，從抽", meta)
 
+    def test_lock_tokens_prompt_and_video_defect_qa(self):
+        from dramaforge.media import run as run_ff
+        from dramaforge.prompts import build_prompt
+        from dramaforge.qa import qa_shot
+
+        self.proj.bible.characters[0].lock_tokens = ["左耳銀色耳釘", "深灰藍外套"]
+        shot = Shot(
+            id="S01", duration=2.5, size="MCU", action="阿哲微笑僵住，眼神往旁邊飄",
+            location="l01", characters=["c01"],
+            lines=[Line(speaker="c01", text="我可以重抽嗎？", spoken_text="我可以，從抽嗎？", start=0.2, mode="native")],
+        )
+        prompt = build_prompt(self.proj, shot)
+        self.assertIn("Continuity locks: 左耳銀色耳釘, 深灰藍外套", prompt)
+        self.assertIn("NO BGM", prompt)
+        self.assertIn("non-speaking characters keep mouths closed", prompt)
+        self.assertIn("matte natural skin without plastic sheen", prompt)
+        self.assertIn("我可以，從抽嗎？", prompt)
+
+        black_clip = self.proj.p("takes", "ep01", "S01", "t_black.mp4")
+        black_clip.parent.mkdir(parents=True, exist_ok=True)
+        run_ff([
+            "ffmpeg", "-y", "-loglevel", "error",
+            "-f", "lavfi", "-i", "color=c=black:s=320x180:d=2.0:r=24",
+            "-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000",
+            "-t", "2.0", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", str(black_clip),
+        ])
+        moving_clip = self.proj.p("takes", "ep01", "S01", "t_move.mp4")
+        run_ff([
+            "ffmpeg", "-y", "-loglevel", "error",
+            "-f", "lavfi", "-i", "testsrc2=size=320x180:duration=2.0:rate=24",
+            "-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000",
+            "-t", "2.0", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", str(moving_clip),
+        ])
+        ep = Episode(number=1, title="QA影像測試", shots=[])
+        s_bad = Shot(id="S01", duration=2.0, size="MCU", action="測試黑幀", location="l01", characters=["c01"],
+                     selected_take=black_clip.relative_to(self.proj.root).as_posix())
+        s_ok = Shot(id="S02", duration=2.0, size="MCU", action="測試正常動態", location="l01", characters=["c01"],
+                    selected_take=moving_clip.relative_to(self.proj.root).as_posix())
+        r_bad = qa_shot(self.proj, ep, s_bad, run_asr=False, check_video=True)
+        r_ok = qa_shot(self.proj, ep, s_ok, run_asr=False, check_video=True)
+        self.assertFalse(r_bad.passed)
+        self.assertTrue(any("black frames" in x or "frozen video" in x for x in r_bad.issues))
+        self.assertTrue(r_ok.passed)
+
 
 if __name__ == "__main__":
     unittest.main()

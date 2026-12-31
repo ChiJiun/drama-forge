@@ -97,6 +97,9 @@ class Character:
     # Performance/speaking manner kept separate from visual appearance so character sheets
     # and silent shots are not polluted by personality cues.
     personality: str = ""
+    # Verbatim continuity-lock tokens (e.g. ["左耳銀色小耳釘", "深灰藍棉外套"]) injected into
+    # every shot featuring this character so key props/wardrobe details never drift.
+    lock_tokens: list[str] = field(default_factory=list)
 
 
 @dataclass

@@ -144,3 +144,7 @@ Flow 沒有 API，也沒有「存到雲端硬碟」。雲端瀏覽器下載的�
 - 不要在 commit / PR 留 Claude 署名。合併後刪掉不需要的分支與 worktree。
 - 付費影片：使用者設了 `FAL_KEY` 並切到 Seedance，就可在 `budget_usd` 內使用，沒設上限時 `run` 先問；其他付費 API（圖片、TTS）先問。Flow 用額度前在報告寫預計點數。
 - 每次生成都要進 ledger，比賽可要求 14 天內交 prompt 與中間檔。
+
+## 8. 近期升級里程碑（2026-12）
+- 新增 `Character.lock_tokens`（借鏡 `zenstory-ai/drama-skills` 連戲特徵鎖）、`prompts.py` 強制 `NO BGM`／非說話者閉嘴／去塑膠光澤約束、`assemble.py` 輸出鎖定 `bt709` 色彩空間、`qa.py` 新增 `--video-defects`（離線 `blackdetect`＋`freezedetect`）。
+- 完整彙整 2026 Q4 台灣與技術社群實戰與開源短劇專案於 [09-community-best-practices.md](09-community-best-practices.md)，並同步寫入 `.claude/skills/`（三招治塑膠演技、靜默鏡拆分、草稿升級鐵律、三環檢查與版權存證規範）。

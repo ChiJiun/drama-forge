@@ -460,6 +460,7 @@ def cmd_qa(a):
         only=_split_csv(a.shots) or None,
         run_asr=run_asr,
         run_vision=a.vision,
+        check_video=a.video_defects,
         backend=a.backend,
         apply=a.apply,
         min_asr_sim=a.min_sim,
@@ -601,6 +602,7 @@ def main(argv: list[str] | None = None) -> None:
     add("ledger", cmd_ledger)
     sp = add("qa", cmd_qa, ep_required=True)
     sp.add_argument("--asr", action="store_true"); sp.add_argument("--vision", action="store_true")
+    sp.add_argument("--video-defects", action="store_true", help="also check for black frames (>=0.2s) and frozen video (>=1.0s)")
     sp.add_argument("--backend", choices=["auto", "heuristic", "whisper", "gemini"], default="auto")
     sp.add_argument("--shots", nargs="+"); sp.add_argument("--min-sim", type=float, default=0.65)
     sp.add_argument("--apply", action="store_true")

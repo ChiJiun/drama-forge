@@ -52,10 +52,15 @@ def build_prompt(project: Project, shot: Shot) -> str:
         parts.append(f"Location: {loc.description}")
         for i, cid in enumerate(shot.characters, start=1):
             c = b.character(cid)
-            parts.append(f"Character {i} ({c.name}): {c.description}")
+            lock_str = f" Continuity locks: {', '.join(c.lock_tokens)}." if c.lock_tokens else ""
+            parts.append(f"Character {i} ({c.name}): {c.description}{lock_str}")
     elif shot.characters:
         names = ", ".join(b.character(cid).name for cid in shot.characters)
         parts.append(f"Subjects in frame: {names}.")
+        for cid in shot.characters:
+            c = b.character(cid)
+            if c.lock_tokens:
+                parts.append(f"Continuity locks ({c.name}): {', '.join(c.lock_tokens)}.")
     parts.append(f"Action: {shot.action}")
     native = [ln for ln in shot.lines if ln.mode == "native"]
     vo = [ln for ln in shot.lines if ln.mode == "vo"]
@@ -76,17 +81,17 @@ def build_prompt(project: Project, shot: Shot) -> str:
             if unseen and shot.characters and len(native) == 1:
                 parts.append("Whoever is in the frame listens with a closed mouth.")
         if has_onscreen_speaker:
-            parts.append("Clear natural lip-sync matching the spoken Taiwanese Mandarin words, authentic conversational pacing, finish the line cleanly with a brief beat before the cut.")
+            parts.append("Clear natural lip-sync matching the spoken Taiwanese Mandarin words, non-speaking characters keep mouths closed, finish the line cleanly with a brief beat before the cut, NO BGM (no background music or soundtrack).")
     elif vo:
-        parts.append("No one speaks on camera; mouths stay closed (voice-over added later).")
+        parts.append("No one speaks on camera; mouths stay closed (voice-over added later), NO BGM.")
     else:
-        parts.append("No dialogue.")
+        parts.append("No dialogue, NO BGM.")
     if shot.sfx:
         parts.append(f"Sound: {shot.sfx}.")
     if shot.characters:
-        parts.append("Natural human physics, subtle breathing, realistic eye blinks and micro-expressions, motivated cinematic lighting, shallow depth of field.")
+        parts.append("Natural human physics, subtle breathing, realistic eye blinks and micro-expressions, matte natural skin without plastic sheen, grounded contact shadows, motivated cinematic lighting, shallow depth of field.")
     else:
-        parts.append("Natural physical motion, motivated cinematic lighting, realistic textures and depth of field.")
+        parts.append("Natural physical motion, grounded contact shadows, motivated cinematic lighting, realistic textures and depth of field.")
     parts.append(f"Style: {b.style}")
     if b.negative:
         parts.append(f"Avoid: {avoid_list(b.negative)}")

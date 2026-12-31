@@ -17,15 +17,16 @@ license: MIT
 
 ## 聲音
 
-- **先跑自動 QA 再人工聽審**：`python -m dramaforge qa 專案 -e N --backend heuristic` 會自動抓出無聲原生對白（`< -50 dB`）與尾音疑似切字（最後 0.15 秒 `> -24 dB`）；加上 `--asr` 可比對中文字幕準確率，`--apply` 會自動把未過關版本取消選用。
+- **先跑自動 QA 再人工聽審**：`python -m dramaforge qa 專案 -e N --backend heuristic --video-defects` 會自動抓出無聲原生對白（`< -50 dB`）、尾音疑似切字（最後 0.15 秒 `> -24 dB`）、**黑幀閃屏（`>= 0.2s`）與畫面定格（`>= 1.0s`）**；加上 `--asr` 可比對中文字幕準確率，`--apply` 會自動把未過關版本取消選用。
 - **雙軌音訊原則**：
   - **螢幕內開口對白（`native`）**：優先保留影片模型原生口型與環境音，字幕自動顯示 `text`。遇多音字或數字念歪，在分鏡填 `"spoken_text"` 同音替換（如「重抽」→「從抽」、數字寫中文、長句加逗號氣口）後重抽該鏡，**不改原始字幕 `text`**；不要硬拿 TTS 蓋過正在張嘴的近景畫面，容易對不上嘴型且產生死寂感。
-  - **畫外音／系統廣播／旁白（`vo`）**：由 TTS 合成並混音，確保全集音色 100% 一致。支援免費台灣國語 `edge-tts`（`zh-TW-HsiaoChenNeural`／`zh-TW-HsiaoYuNeural`；注意微軟伺服器偶發單一聲線斷線，切換其他聲線即可）、免費本機零樣本音色克隆 `f5-tts`（用原片乾淨人聲 5–10 秒作參考音檔）、或付費 `elevenlabs`。同樣支援 `spoken_text` 校正發音而不改字幕。
+  - **畫外音／系統廣播／旁白（`vo`）**：由 TTS 合成並混音，確保全集音色 100% 一致。支援免費台灣國語 `edge-tts`（`zh-TW-HsiaoChenNeural`／`zh-TW-HsiaoYuNeural`；注意微軟伺服器偶發單一聲線斷線，切換其他聲線即可）、免費本機音色克隆（中文實測優先看 `IndexTTS2` 或 `Fish Audio S2 Pro` zero-shot；`f5-tts` 中文長文錯誤率偏高且驚嘆號易飄聲，建議只用於短句）、或付費 `elevenlabs`。同樣支援 `spoken_text` 校正發音而不改字幕。
 - **逐鏡音效（`sfx_cues`）與多段配樂（`bgm_segments`）**：
   - 每集**務必配置合法 BGM**（或在靜音段落留環境底噪），避免切進字卡或台詞間隙時出現死寂斷裂。
-  - 可在各鏡頭填 `sfx_cues` 套用 8 種內建免費程序化音效（`preset:ding`、`chime`、`buzz`、`whoosh`、`impact`、`glitch`、`heartbeat`、`click`）或自備音效檔。
-  - 可在分鏡檔填 `bgm` 或多段 `bgm_segments`（依起訖鏡頭切換曲目與音量，並在反轉／吐槽字卡前填 `"file": "silence"` 製造 0.5–1 秒抽空留白）；有台詞時預設會自動側鏈壓低音量。
-- **音樂版權紅線**：嚴禁直接從紅果短劇、抖音、商用影視平台或未授權網站擷取 BGM。所有配樂必須為合法可商用／免版稅來源（CC0、Pixabay Music、YouTube Audio Library、或具商用授權之 AI 配樂），放進專案後務必記下授權來源與網址以供比賽申報。
+  - 可在各鏡頭填 `sfx_cues` 套用 8 種內建免費程序化音效（`preset:ding`、`chime`、`buzz`、`whoosh`、`impact`、`glitch`、`heartbeat`、`click`）或自備音效檔；**切到單人／空景鏡頭時務必清掉上一鏡殘留的腳步或雜音**，避免誤導觀眾。
+  - 可在分鏡檔填 `bgm` 或多段 `bgm_segments`（依起訖鏡頭切換曲目與音量，並在反轉／吐槽字卡前填 `"file": "silence"` 製造 0.5–1 秒抽空留白；關鍵微弱人聲或氣聲處將 BGM 壓低 `-12` 至 `-18 dB`）；有台詞時預設會自動側鏈壓低音量。
+- **色彩空間鎖定**：`assemble.py` 匯出最終 MP4 時已自動標記 `bt709`（`colorspace`/`primaries`/`trc`），防止 QuickTime、Safari 與 YouTube 播放時偏暖發白。
+- **音樂版權紅線**：嚴禁直接從紅果短劇、抖音、商用影視平台或未授權網站擷取 BGM。所有配樂必須為合法可商用／免版稅來源（CC0、Pixabay Music、YouTube Audio Library、或付費期間正式下載之 Suno／商用 AI 配樂——注意 Suno 2026/09 新規下免費試用下載與 Remix 無商用權，且台灣智財局認定純 AI 曲無著作權，須保留提示詞與訂閱收據作存證），放進專案後務必記下授權來源與網址以供比賽申報。
 
 ## 終剪潤飾（選配，但能大幅拉高成片質感）
 

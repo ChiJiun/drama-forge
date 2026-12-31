@@ -185,6 +185,7 @@ def assemble_episode(project: Project, ep: Episode, *, fontsdir: str | None = No
                   f"aresample=48000,aformat=channel_layouts=stereo,atrim=0:{total:.3f}[a]")
     cmd += ["-filter_complex", ";".join(fc), "-map", "[v]", "-map", "[a]",
             "-c:v", spec.video_codec, "-preset", spec.preset, "-crf", str(spec.crf), "-pix_fmt", "yuv420p",
+            "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
             "-profile:v", "high", "-r", str(spec.fps), "-c:a", "aac", "-b:a", spec.audio_bitrate,
             "-ar", "48000", "-movflags", "+faststart", "-t", f"{total:.3f}", "final.mp4"]
     _run(cmd, cwd=bdir)

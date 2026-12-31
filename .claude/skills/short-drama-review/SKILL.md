@@ -52,10 +52,11 @@ license: MIT
 
 ## 審片段
 
-1. **先跑自動 QA 預篩**：執行 `python -m dramaforge qa 專案 -e N --backend heuristic`（可加 `--asr` 做中文台詞比對、`--vision` 做接觸表視覺檢查；加 `--apply` 自動取消選用未過關版本），優先把無聲原生對白（`< -50 dB`）與尾音疑似切字（最後 0.15 秒 `> -24 dB`）的鏡頭抓出來。
+1. **先跑自動 QA 預篩**：執行 `python -m dramaforge qa 專案 -e N --backend heuristic --video-defects`（可加 `--asr` 做中文台詞比對、`--vision` 做接觸表視覺檢查；加 `--apply` 自動取消選用未過關版本），自動抓出無聲原生對白（`< -50 dB`）、尾音疑似切字（最後 0.15 秒 `> -24 dB`）、**黑幀閃屏（`>= 0.2s`）與定格卡死（`>= 1.0s`）**。
 2. `python -m dramaforge review 專案 -e N` 會替每個還沒看過的版本做一張圖：上排是開頭、中間、結尾和每句台詞開口的影格，下排是要比對的定裝圖和場景圖。同時印出這一鏡預期的動作、人物和文字。
-3. 逐張打開看，照 [references/review-checklist.md](references/review-checklist.md) 檢查。有字的地方放大看。
-4. 逐鏡記錄，不能沒看就記 pass：
+3. 逐張打開看，照「**三環檢查（臉孔 Face／服裝 Outfit／空間方向 Screen Direction）**」與 [references/review-checklist.md](references/review-checklist.md) 檢查。有字的地方放大看。
+4. **草稿定案鐵律**：360p／480p 草稿選中後，**絕不要用同一個 prompt 直接重跑高解析度**（重跑相似度常掉到 0.6 以下、臉與演技全變），一律走 Upscale 或鎖定原片的 Edit 通道。
+5. 逐鏡記錄，不能沒看就記 pass：
 
 ```bash
 python -m dramaforge review 專案 -e N S03 pass

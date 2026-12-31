@@ -71,6 +71,23 @@ def _mean_volume_db(path: Path, *, start: float, duration: float) -> float | Non
     return float(m.group(1)) if m else None
 
 
+def _detect_video_defects(path: Path, *, start: float, duration: float) -> list[str]:
+    """Catch accidental black-frame flashes (>=0.2s) and frozen-frame stalls (>=1.0s) offline."""
+    if duration <= 0.25:
+        return []
+    proc = subprocess.run(
+        ["ffmpeg", "-hide_banner", "-ss", f"{start:.3f}", "-t", f"{duration:.3f}", "-i", str(path), "-an",
+         "-vf", "blackdetect=d=0.2:pix_th=0.10,freezedetect=n=0.003:d=1.0", "-f", "null", "-"],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
+    )
+    defects: list[str] = []
+    if m := re.search(r"black_duration:([\d.]+)", proc.stderr):
+        defects.append(f"black frames detected ({float(m.group(1)):.2f}s)")
+    if m := re.search(r"freeze_duration:\s*([\d.]+)", proc.stderr):
+        defects.append(f"frozen video detected ({float(m.group(1)):.2f}s)")
+    return defects
+
+
 def _extract_audio_16k(src: Path, dst: Path, *, start: float, duration: float) -> Path:
     proc = subprocess.run(
         ["ffmpeg", "-y", "-loglevel", "error", "-ss", f"{start:.3f}", "-t", f"{duration:.3f}",
@@ -180,12 +197,13 @@ def qa_shot(
     *,
     run_asr: bool = True,
     run_vision: bool = False,
+    check_video: bool = False,
     backend: str = "auto",
     min_asr_sim: float = 0.65,
     transcribe_fn: TranscribeFn | None = None,
     vision_fn: VisionFn | None = None,
 ) -> ShotQA:
-    """Evaluate one shot's selected take for native dialogue quality and/or visual continuity."""
+    """Evaluate one shot's selected take for native dialogue quality, video defects, and/or visual continuity."""
     if not shot.selected_take:
         return ShotQA(shot.id, False, 0.0, ["no selected take"])
     take = project.resolve(shot.selected_take)
@@ -196,6 +214,15 @@ def qa_shot(
     scores: list[float] = []
     transcript = ""
     visual_notes = ""
+
+    if check_video and shot.kind != "still":
+        require_ffmpeg()
+        defects = _detect_video_defects(take, start=shot.trim_start, duration=shot.duration)
+        if defects:
+            issues.extend(defects)
+            scores.append(0.4)
+        else:
+            scores.append(1.0)
 
     native_lines = [ln for ln in shot.lines if ln.mode == "native"]
     if run_asr and native_lines:
@@ -250,6 +277,7 @@ def qa_episode(
     only: list[str] | None = None,
     run_asr: bool = True,
     run_vision: bool = False,
+    check_video: bool = False,
     backend: str = "auto",
     apply: bool = False,
     min_asr_sim: float = 0.65,
@@ -263,9 +291,11 @@ def qa_episode(
             continue
         if not s.selected_take:
             continue
-        if not run_vision and not any(ln.mode == "native" for ln in s.lines):
+        if s.kind == "still":
             continue
-        r = qa_shot(project, ep, s, run_asr=run_asr, run_vision=run_vision, backend=backend,
+        if not run_vision and not check_video and not any(ln.mode == "native" for ln in s.lines):
+            continue
+        r = qa_shot(project, ep, s, run_asr=run_asr, run_vision=run_vision, check_video=check_video, backend=backend,
                     min_asr_sim=min_asr_sim, transcribe_fn=transcribe_fn, vision_fn=vision_fn)
         results.append(r)
         if apply:
