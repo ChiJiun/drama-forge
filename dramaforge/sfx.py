@@ -309,7 +309,7 @@ def build_bgm_track(project: Project, ep: Episode, total: float, bdir: Path) -> 
     return None
 
 
-def synthesize_ambience_preset(name: str, dst: Path, *, duration: float = 4.0, target_rms: float = 0.25) -> Path:
+def synthesize_ambience_preset(name: str, dst: Path, *, duration: float = 4.0, target_rms: float = 0.16) -> Path:
     """Generate a seamless, RMS-normalized 48kHz stereo room-tone WAV (cached on disk)."""
     key = name.strip().lower()
     if key not in AMBIENCE_PRESETS:
