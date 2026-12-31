@@ -34,9 +34,10 @@ def _make_project(root: Path, *, locations: list[Location], shots: list[Shot]) -
         locations=locations,
     )
     ep = Episode(number=1, title="Test EP01", shots=shots)
-    p = Project(root=root, config=cfg, bible=bible)
-    p.save_config()
-    p.save_bible()
+    p = Project.init(root, cfg.title)
+    p.p("project.json").write_text(to_json(cfg), encoding="utf-8")
+    p.p("bible.json").write_text(to_json(bible), encoding="utf-8")
+    p = Project.load(root)
     p.save_episode(ep)
     return p, ep
 
