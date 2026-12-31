@@ -44,10 +44,23 @@
 
 ## 4. 聲音與台詞（`sfx`、`style`、`spoken_text`）
 
-- **`sfx`**：寫具體環境底噪與觸發音效（不寫台詞），如 `fluorescent hum, distant Taipei scooter traffic, crisp paper rustle, soft footsteps on tile`。
+- **`sfx`（去物件化守則）**：只寫純聲學描述（如 `fluorescent hum, distant Taipei scooter traffic, crisp paper rustle, soft metallic chime, shimmer`），**絕不寫不在畫面裡的實體名詞**（如 `bell`、`clock`、`alarm`、`dog`、`phone`、`gun`），否則 2V 模型會在畫面上憑空變出銅鈴、時鐘或動物。
+- **手機／道具去品牌化守則**：凡是 `action` 提到手機、螢幕、筆電或招牌，一律明確加上 `unbranded matte black, blank dark screen, no logo, no UI, no readable text`，防止模型自動腦補 Apple Logo 或假來電綠紅按鈕。
 - **台詞 `style`（語氣不要留空）**：給具體聲線與節奏提示，例如 `low, tense, slightly breathless` 或 `dry sarcasm, calm pace`，原生對白（`native`）的表演張力會明顯提升。
 - **發音防呆（`spoken_text`）**：遇到多音字（如「重抽」→ `"spoken_text": "從抽"`）、數字（「98」→「九十八」）或長句斷氣，改寫在 `spoken_text` 並用逗號標氣口；**不要改原始 `text`**，字幕仍顯示正確繁體中文。
 - **模式分工**：
   - `native`：螢幕內張嘴說話（`prompts.py` 會自動附帶口型同步與鏡尾留白提示）。
   - `vo`：畫外音／系統廣播／旁白（畫面閉嘴，交由 TTS 合成）。
   - `caption`：純畫面文字或訊息提示。
+
+## 5. 活背景與環境耦合咒語（`env_motion`）
+
+`i2v` 首影格若只寫人物動作、不寫背景動態，2V 模型常會把雲海、窗簾或遠景凍成靜態海報。在 `Location.env_motion`（場景預設）或 `Shot.env_motion`（單鏡覆寫）填入以下情境化動態，`prompts.py` 會自動注入 `Background motion` 並為靜態運鏡補上微視差：
+
+| 場景類型 | `env_motion` 參考範本 |
+|---|---|
+| **奇幻／雲海／水景** | `golden clouds drifting slowly behind the architecture, luminous particles gently rising, subtle shimmering ripples across the mirror water` |
+| **白天室內窗景** | `gentle morning breeze softly swaying sheer curtains, fine sunlit dust motes drifting in window beams, distant clouds creeping past the glass` |
+| **科技／工廠空間** | `automated overhead pods gliding quietly along distant ceiling tracks, soft status lights pulsing subtly on machines, faint air-vent movement on hair and fabric` |
+| **家庭生活／暖燈** | `warm candle flame gently flickering casting soft moving highlights, subtle fan breeze lightly fluttering paper edges on the wall` |
+| **台灣雨夜騎樓** | `fine evening rain streaks falling softly through cool streetlight halo, tiny ripples tapping across wet puddles, faint out-of-focus headlights passing` |

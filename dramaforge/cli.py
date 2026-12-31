@@ -36,6 +36,7 @@ import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from .animatic import build_animatic
 from .assemble import assemble_episode, check_spec, held_seconds
 from .audio import fit_durations
 from .board import build_board
@@ -353,6 +354,13 @@ def cmd_refs(a):
         print("Add the sheets you approve to bible.json ref_images.")
 
 
+def cmd_animatic(a):
+    p = Project.load(a.project)
+    ep = p.load_episode(a.episode)
+    w, h = (1080, 1920) if a.hd else (540, 960)
+    build_animatic(p, ep, voice_preview=not a.no_audio, width=w, height=h)
+
+
 def cmd_gen(a):
     p = Project.load(a.project)
     res = p.config.final_resolution if a.final else p.config.draft_resolution
@@ -590,6 +598,9 @@ def main(argv: list[str] | None = None) -> None:
     add("providers", cmd_providers)
     sp = add("fit", cmd_fit, ep_required=True); sp.add_argument("--apply", action="store_true")
     add("board", cmd_board, ep=True)
+    sp = add("animatic", cmd_animatic, ep_required=True)
+    sp.add_argument("--hd", action="store_true", help="1080x1920 preview (default 540x960)")
+    sp.add_argument("--no-audio", action="store_true", help="mute voice preview")
     sp = add("flow", cmd_flow, ep=True)
     sp.add_argument("action", nargs="?", choices=["status", "ingest", "upscale", "watch"], default="status")
     sp.add_argument("--from", dest="src"); sp.add_argument("--dry-run", action="store_true")

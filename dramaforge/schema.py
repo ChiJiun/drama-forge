@@ -114,6 +114,8 @@ class Location:
     ref_images: list[str] = field(default_factory=list)
     ambience: str | None = None  # relative audio path or "room:indoor|office|wind|hum|city"
     ambience_gain_db: float = -28.0  # low-level continuous room tone to prevent dead silence
+    # Default ambient background motion for moving shots in this location (prevents frozen backdrop look).
+    env_motion: str = ""
 
 
 @dataclass
@@ -209,6 +211,8 @@ class Shot:
     # for overhead/tight shots where a frontal plate locks the backdrop), or a relative path
     # to an angle-specific plate (e.g. "refs/l01_topdown.png").
     location_plate: str | None = None
+    # Per-shot background motion override: None = inherit Location.env_motion, "none" = intentionally still.
+    env_motion: str | None = None
     j_cut: float = 0.0  # seconds this shot's VO leads before the visual cut (e.g. 0.25-0.4)
     l_cut: float = 0.0  # seconds this shot's native audio trails past the visual cut into the next shot
     notes: str = ""

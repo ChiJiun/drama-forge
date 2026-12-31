@@ -1,6 +1,8 @@
 """Non-blocking checks an agent should look at before spending money."""
 from __future__ import annotations
 
+import re
+
 from .audio import READ_RATE
 from .project import Project
 from .schema import Episode
@@ -11,6 +13,21 @@ OMNI_MAX_CHARS, OMNI_MAX_PER_CHAR = 2, 3
 MAX_STILL_RATIO = 0.12
 MAX_STILL_COUNT = 3
 MAX_CONSECUTIVE_SAME_PLATE = 4
+
+_STATIC_CAM_RE = re.compile(r"\bstatic\b|\blocked\b|固定", re.I)
+_FREEZE_CAM_RE = re.compile(r"\bfreeze\b|still\s*hold|時間凝結|定格", re.I)
+_SFX_OBJECT_RE = re.compile(
+    r"\b(bell|clock|alarm|phone|dog|bird|cat|gun|fire|car|train|drum|guitar|piano)\b", re.I
+)
+_POLYPHONE_WORDS = (
+    "重抽", "重新", "重複", "重來", "行家", "銀行", "長大", "便宜",
+    "還錢", "還沒", "主角", "樂趣", "音樂", "調班", "發覺", "難道", "得要", "朝著",
+)
+_PROP_SCREEN_RE = re.compile(r"\b(phone|smartphone|screen|laptop|sign)\b|手機|螢幕|筆電|招牌", re.I)
+_PROP_SAFE_RE = re.compile(r"\b(blank|unbranded|no\s+logo|no\s+text|no\s+ui)\b|無文字|無標誌|空白", re.I)
+_RISKY_2V_RE = re.compile(r"\b(mirror|typing|crowd|fighting)\b|鏡子|打字|人群|扭打", re.I)
+_BEAT_WORD_RE = re.compile(r"\bthen\b|然後|接著|最後", re.I)
+_CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 
 
 def lint_episode(project: Project, ep: Episode) -> list[str]:
@@ -118,6 +135,46 @@ def lint_episode(project: Project, ep: Episode) -> list[str]:
                 if sp_prov == "f5-tts" and ("!" in spoken or "！" in spoken):
                     warn.append(f"{where}: f5-tts line '{ln.text[:12]}…' contains '!'/'！' "
                                 "(known to trigger voice/pitch drift -> soften punctuation in spoken_text)")
+            if ln.mode in {"native", "vo"}:
+                eff_spoken = (ln.spoken_text or ln.text).strip()
+                if re.search(r"[0-9]", eff_spoken):
+                    warn.append(f"{where}: line '{ln.text[:12]}…' contains digits in spoken text -> "
+                                "spell out Chinese numerals or set `spoken_text` for reliable pronunciation")
+                if not ln.spoken_text:
+                    hit_poly = [w for w in _POLYPHONE_WORDS if w in ln.text]
+                    if hit_poly:
+                        warn.append(f"{where}: line '{ln.text[:12]}…' contains polyphone word(s) "
+                                    f"{', '.join(hit_poly)} without `spoken_text` -> verify pronunciation or set `spoken_text`")
+        # 2V pre-flight guardrails (0-credit static checks)
+        loc = b.location(s.location)
+        eff_env = (s.env_motion if s.env_motion is not None else loc.env_motion).strip()
+        if (s.kind in {"i2v", "ref2v"} and s.size != "INSERT" and not eff_env
+                and _STATIC_CAM_RE.search(s.camera or "") and not _FREEZE_CAM_RE.search(s.camera or "")):
+            warn.append(f"{where}: {s.kind} shot has static/locked camera and no env_motion on shot or location -> "
+                        "high risk of frozen green-screen backdrop; set Location.env_motion or Shot.env_motion")
+        if s.kind != "still" and s.sfx:
+            action_low = (s.action or "").lower()
+            for m in _SFX_OBJECT_RE.finditer(s.sfx):
+                word = m.group(1).lower()
+                if not re.search(rf"\b{re.escape(word)}\b", action_low):
+                    warn.append(f"{where}: sfx mentions physical object '{word}' absent from action -> "
+                                "2V model may hallucinate the object on screen; replace with pure acoustic word "
+                                "(e.g. 'chime', 'shimmer', 'hum')")
+                    break
+        if s.kind != "still" and s.action:
+            if _PROP_SCREEN_RE.search(s.action) and not _PROP_SAFE_RE.search(s.action):
+                warn.append(f"{where}: mentions phone/screen/sign without explicit 'unbranded / blank / no logo / no UI' "
+                            "constraint -> high risk of brand logo or fake call UI")
+            en_words = re.findall(r"[A-Za-z]+", s.action)
+            cjk_count = len(_CJK_RE.findall(s.action))
+            beat_count = len(_BEAT_WORD_RE.findall(s.action))
+            if s.duration <= 4.0 and (len(en_words) > 55 or cjk_count > 80 or beat_count >= 3):
+                warn.append(f"{where}: dense action in {s.duration}s shot (1-shot-1-beat risk of limb warp or jump cut) -> "
+                            "trim action or split into two shots")
+            risky = _RISKY_2V_RE.search(s.action)
+            if risky:
+                warn.append(f"{where}: action contains high-risk 2V motif '{risky.group(0)}' -> "
+                            "prefer safer framing (reaction close-up, partial detail, or result shot)")
 
     has_any_ambience = any((b.location(s.location).ambience or "").strip() for s in ep.shots)
     if still_shots:

@@ -35,17 +35,30 @@ ANGLE_SHIFT_RE = re.compile(
     r"俯拍|仰拍|側拍|側後|過肩|反打|背後|肩後|top-?down|overhead|low\s*angle|high\s*angle|side\s*view|reverse",
     re.I,
 )
+STATIC_CAM_RE = re.compile(r"\bstatic\b|\blocked\b|固定|靜止鏡頭", re.I)
+FREEZE_CAM_RE = re.compile(r"\bfreeze\b|still\s*hold|時間凝結|定格", re.I)
 
 
 def build_prompt(project: Project, shot: Shot) -> str:
     b = project.bible
     loc = b.location(shot.location)
     keyframe_i2v = shot.kind == "i2v" and bool(shot.first_frame)
+    eff_env = (shot.env_motion if shot.env_motion is not None else loc.env_motion).strip()
+    env_disabled = eff_env.lower() in {"none", "off"}
     parts = [f"Vertical 9:16 {SIZE_WORDS.get(shot.size, shot.size)}."]
     if keyframe_i2v:
-        parts.append("Animate smoothly from the provided first frame, preserving exact subject identity, wardrobe, lighting, and set continuity.")
+        parts.append(
+            "Animate smoothly from the provided first frame, preserving exact subject identity and wardrobe "
+            "while bringing the full 3D environment to life with natural ambient motion (never a frozen static backdrop)."
+        )
     if shot.camera:
         parts.append(f"Camera: {shot.camera}.")
+        if (shot.kind != "still" and shot.size != "INSERT" and not env_disabled
+                and STATIC_CAM_RE.search(shot.camera) and not FREEZE_CAM_RE.search(shot.camera)):
+            parts.append(
+                "Maintain stable framing with an almost imperceptible breathing micro-drift "
+                "to create real 3D foreground-background parallax."
+            )
     if not keyframe_i2v:
         if shot.size in {"ELS", "OTS", "POV", "ECU", "CU"} or ANGLE_SHIFT_RE.search(shot.camera or ""):
             parts.append("Frame strictly from the specified camera angle and perspective; adapt the 3D environment naturally instead of copying a flat frontal backdrop.")
@@ -62,6 +75,20 @@ def build_prompt(project: Project, shot: Shot) -> str:
             if c.lock_tokens:
                 parts.append(f"Continuity locks ({c.name}): {', '.join(c.lock_tokens)}.")
     parts.append(f"Action: {shot.action}")
+    if shot.kind != "still" and shot.size != "INSERT" and not env_disabled:
+        if eff_env:
+            if shot.characters:
+                parts.append(
+                    f"Background motion: {eff_env}. Subtle environmental light and air interact naturally "
+                    "with the foreground subject (gentle hair strands and fabric micro-movement)."
+                )
+            else:
+                parts.append(f"Background motion: {eff_env}.")
+        else:
+            parts.append(
+                "Background motion: subtle natural environmental life, soft atmospheric depth and gentle ambient "
+                "light shift so the background never looks like a frozen still photo."
+            )
     native = [ln for ln in shot.lines if ln.mode == "native"]
     vo = [ln for ln in shot.lines if ln.mode == "vo"]
     if native:

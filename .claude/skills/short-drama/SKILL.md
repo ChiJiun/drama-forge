@@ -16,10 +16,10 @@ license: MIT
 | 2. 審劇本 | 沒參與寫稿的 subagent | `short-drama-review` | 沒有「必修」 |
 | 3. 拆分鏡 | 你 | `short-drama-storyboard` | `script-template.md` 格式的分鏡稿，`import` 成功 |
 | 4. 定裝圖、場景圖、2K 首影格 | 你 | `short-drama-art` | 角色與場景無假字；關鍵鏡先出 2K 劇照首影格（`first_frame` + `i2v`） |
-| 5. 確認分鏡 | **使用者** | `run` 會做好分鏡頁 | 使用者同意後 `approve` |
-| 6. 生成 | 你 | `short-drama-produce` | 關鍵鏡 `720p`＋多抽挑最好，每一鏡都有選好的版本 |
-| 7. 審片 | 沒寫 prompt 的 subagent | `short-drama-review` | 每一鏡都有 pass（含原生對白聽審與 `spoken_text` 校正） |
-| 8. 剪輯 | 你 | `short-drama-edit` | 雙軌音訊＋合法 BGM＋`spec: OK`（可選進剪映做 LUT/J-cut 終剪） |
+| 5. 確認視覺分鏡板＋0 點數動態分鏡 | **使用者** | `board.html`＋`dramaforge animatic`（0 點數有聲 90 秒試看片） | **未看過 0 點數動態試看片不開 Flow 扣點生片**；確認滿意才 `approve` |
+| 6. 生成 | 你 | `short-drama-produce` | 關鍵鏡 `720p`＋活背景 `env_motion`＋多抽挑最好，每一鏡都有選好的版本 |
+| 7. 審片 | 沒寫 prompt 的 subagent | `short-drama-review` | 每一鏡都有 pass（含背景流動度、道具潔淨度、原生對白聽審與 `spoken_text` 校正） |
+| 8. 剪輯 | 你 | `short-drama-edit` | 雙軌音訊＋合法 BGM＋調色／底噪／J·L-Cut＋`spec: OK` |
 | 9. 確認成片 | **使用者** | 從頭看完並聽完 | 使用者同意後 `approve --final` |
 
 ## 收到劇本時

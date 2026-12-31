@@ -359,8 +359,8 @@ def next_steps(project: Project, episode: int | None = None) -> list[Step]:
             if not board.exists() or board.stat().st_mtime < max(f.stat().st_mtime for f in shown):
                 steps.append(Step("run", f"ep{n:02d}: make the storyboard page", f"dramaforge board {P} -e {n}"))
             else:
-                steps.append(Step("human", f"ep{n:02d}: show the user {board} (characters, locations, every shot); "
-                                  "clips are generated only after they agree, then run",
+                steps.append(Step("human", f"ep{n:02d}: show the user {board} (and optionally run `dramaforge animatic {P} -e {n}` "
+                                  "for a 0-credit voiced preview); clips are generated only after they agree, then run",
                                   f"dramaforge approve {P} -e {n}"))
             return steps
         same = refused_cards(project, ep)

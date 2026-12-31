@@ -105,6 +105,12 @@ python -m dramaforge archive myshow             # 過程檔 zip
   - `tests/test_pro_features.py`：新增 `test_cinema_polish_grade_ambience_jlcut_and_guardrails` 與 `test_review_fixes_jcut_trailing_silence_rms_and_lint`（10 項測試全過），驗證調色、顆粒、環境底噪 RMS 一致性、J/L-Cut 邊界、片尾靜音偵測與防雷護欄。
   - `.claude/skills/`：全套 7 個技能（含補齊 `short-drama-write` 紅果 0–3 秒 Hook 與對白防呆，及 `short-drama-art`/`storyboard` 的 AI 無字底圖疊真字、Blender／3D 灰模預演選配流程）全數更新到位；`short-drama-produce` 與 `flow_batch.py`（`AGENT_PROMPT.md`）同步支援 Google Flow 安全平行排隊（2–4 張卡）加速與防錯配規則。
   - `providers/higgsfield.py` / `providers/__init__.py` / `tests/test_higgsfield.py`：新增 Open Higgsfield API 影片供應商（純 stdlib，支援 `higgsfield-happy-wan`、`higgsfield-seedance-2.5`、`higgsfield-seedance-2.0`、`higgsfield-kling-4.0`、`higgsfield-magi-2`，並支援 `workflow <proj> higgsfield --budget <usd>` 與 `HF_KEY`/`HF_CREDENTIALS`）；依官方文件撰寫並完成離線單元測試，首次實戰請先用 `--shots S01` 試單鏡。
+  - **零點數前製視覺化 × 動態活背景升級**（`schema.py` / `prompts.py` / `script_import.py` / `lint.py` / `board.py` / `animatic.py` / `cli.py` / `next_step.py` / `.claude/skills/` / `templates/`）：
+    - `Location.env_motion`、`Shot.env_motion` 與 `prompts.py` 活背景注入＋`static`/`locked` 運鏡自動補微視差（解除 `i2v` 背景貼圖凍結感）。
+    - `lint.py` 新增 5 項 0 點數 2V 防雷檢查（靜態背景風險、SFX 實體物件外溢如 `bell`、中文多音字／阿拉伯數字發音、手機／螢幕未加去品牌約束、4 秒內動作過載與高風險 2V 詞彙）。
+    - 新增 `dramaforge animatic PROJECT -e N [--hd] [--no-audio]`：0 點數產出 9:16 有聲動態分鏡片（無圖自動繪製構圖安全區草圖、有首影格自動 `zoompan` 模擬運鏡、隔離快取試唸全部 `native`＋`vo` 台詞並混入底噪／SFX／BGM 與字幕）。
+    - 升級 `board.py`：白話中文景別字典、無圖內嵌 9:16 SVG 構圖線稿與字幕安全區、頂部 90 秒節奏條＋BGM 段落條、`env_motion` 與 `spoken_text` 狀態顯示。
+    - 新增 `.claude/skills/short-drama-storyboard/references/visual-recipes.md`（12 套新手白話鏡頭配方），並同步更新 6 個 `short-drama-*` skill 與劇本範本；新增 `tests/test_previs_and_living_bg.py` 覆蓋驗證。
 
 ## 5. 最大的痛點：檔案搬運
 

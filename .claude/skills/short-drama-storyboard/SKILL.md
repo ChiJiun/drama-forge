@@ -15,12 +15,12 @@ license: MIT
 
 ## 步驟
 
-1. **分段**：列出每一場的轉折、每句台詞和要看懂的字，標出最重要的 2–3 個畫面。
+1. **分段**：列出每一場的轉折、每句台詞和要看懂的字，標出最重要的 2–3 個畫面；向不熟影視術語的使用者討論鏡頭時，一律先參考 [references/visual-recipes.md](references/visual-recipes.md) 給白話選項，不要直接丟英文代碼。
 2. **排秒數**：先放台詞（字數 ÷ 4.5，再加 1 秒左右的反應），再放動作，最後補反應鏡頭。整集 86–94 秒最穩，一定要在 81–99 秒。
-3. **逐鏡寫**：一鏡一個動作，寫「開始的樣子 → 動作 → 停在哪裡」。
+3. **逐鏡寫**：一鏡一個動作，寫「開始的樣子 → 動作 → 停在哪裡」；每個 `Location` 必填 `env_motion`（背景動態），動態鏡頭避免純 `static` 凍死背景。
 4. **接戲**：檢查相鄰兩鏡的站位、手上的東西、服裝和光線。動作要連著時寫「接 S03：」。
 5. **匯入**：`python -m dramaforge import 新資料夾 分鏡.md`。欄名、標題和表格欄位要和範本一模一樣，看不懂的地方會報錯，指出是哪一格，改到通過。
-6. **潤飾**：照 [references/shot-prompts.md](references/shot-prompts.md) 改 `episodes/epNN.shots.json` 的 `action`、`camera`、`sfx`，不動台詞。改完跑 `validate`。
+6. **潤飾與 0 點數試看**：照 [references/shot-prompts.md](references/shot-prompts.md) 補齊 `episodes/epNN.shots.json` 的 `action`、`camera`、`sfx` 與 `env_motion`，不動台詞。改完跑 `validate` 排雷，並**強制跑一次 0 點數 `python -m dramaforge animatic 專案 -e N`＋`board`**，讓使用者先聽先看完整 90 秒動態節奏再定案。
 
 ## 編劇寫的每一欄放哪裡
 
@@ -57,7 +57,8 @@ license: MIT
   - 影片生成 prompt 與 TTS 都會自動改用 `spoken_text`，燒錄字幕仍顯示原始 `text`。每句台詞鏡尾預留 0.5 秒以上緩衝避免尾音切字。
 - **關鍵鏡畫質分級（`resolution` 欄位）**：
   - 開頭前 3 秒鉤子、情緒高潮特寫、片尾懸念這 4–6 顆 Hero Shot，在該鏡頭加上 `"resolution": "720p"` 直接出高清原片，五官與眼神細節遠勝 360p 放大；其餘過場鏡頭留空（走專案預設 `360p`＋免費升級），把點數花在刀口上。
-- **先圖後片（`kind: "i2v"`）**：關鍵鏡頭優先搭配 `short-drama-art` 先做 2K 劇照首影格並填 `first_frame` + `kind: "i2v"`，比全程 `ref2v` 更有電影光影與構圖穩定度。
+- **先圖後片（`kind: "i2v"`）與首影格起點鐵則**：關鍵鏡頭優先搭配 `short-drama-art` 先做 2K 劇照首影格並填 `first_frame` + `kind: "i2v"`。**首影格永遠畫動作開始前 0.1 秒**（空手腕、手機朝上、腳剛要跨出、印章還沒蓋下），絕不可先畫成動作結果，否則 2V 模型無戲可演。
+- **活背景必填（`env_motion`）**：每個 `Location` 都填 `env_motion`（如雲海緩流、窗紗微擺、遠景機台燈閃、雨絲落過路燈），必要時在單鏡以 `Shot.env_motion` 覆寫（刻意凝結才填 `"none"`），搭配 `prompts.py` 防凍結微視差，徹底消除靜態貼圖感。
 
 ## AI 影片做不好的，改寫法
 

@@ -32,12 +32,13 @@ COLON = "[：:]"
 WORK = ["劇名", "一句話故事", "類型與語氣", "畫面風格", "這次要做的集數", "絕對不要出現的東西"]
 RULES = ["影片生成方式", "花費上限", "Flow點數上限", "每鏡最多重生幾次", "生成前確認", "選版本", "審片", "對白聲音", "旁白", "音樂"]
 PERSON = ["年齡、性別", "臉與髮型", "服裝", "一個辨識特徵", "個性與說話方式", "聲音"]
-PLACE = ["地點與時間", "一定要有的東西", "光線與天氣"]
+PLACE = ["地點與時間", "一定要有的東西", "光線與天氣", "環境動態"]
 STORY = ["這集發生什麼事", "開頭3秒的鉤子", "結尾懸念"]
 SHOT_COLUMNS = ["鏡", "秒", "場景", "人物", "畫面動作", "台詞", "文字", "鏡位", "音效"]
 TEXT_COLUMNS = ["編號", "出現在", "確切內容", "樣式"]
 # what the template has in its 【】, besides 【】: still there means not filled in
 BLANKS = {"例：懸疑帶一點幽默", "例：寫實、深夜冷色日光燈、輕微底片顆粒", "例：左手腕紅繩", "例：年輕男生，偏低，講話慢",
+          "例：窗簾微飄、遠處車燈緩慢滑過",
           "誰，遇到什麼事，想要什麼，什麼擋住他", "第 1 集／第 1–3 集", "A／B／C／D", "整部作品最多幾點", "預設 2 次",
           "A. 先給我看定裝圖和分鏡（建議）／B. 直接生成到成片",
           "A. agent 自己選，最後給我看成片／B. 每集選好後先給我確認",
@@ -309,6 +310,7 @@ def parse_script(text: str) -> tuple[ProjectConfig, Bible, list[Episode], list[s
                                   "style": optional(p["fields"], "聲音") or p["personality"]}}
                        for p in people.values()],
         "locations": [{"id": p["id"], "name": p["name"], "description": p["description"],
+                       "env_motion": optional(p["fields"], "環境動態"),
                        "ref_images": [f"refs/{p['id']}_plate.png"]} for p in places.values()],
     })
 
