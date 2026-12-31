@@ -279,6 +279,67 @@ class ProFeaturesTest(unittest.TestCase):
         self.assertEqual(captured["voice"], "zh-TW-YunJheNeural")
         self.assertEqual(captured["pitch"], "-2Hz")
 
+    def test_spoken_text_hero_resolution_and_keyframe_i2v(self):
+        from dramaforge.audio import synthesize_episode
+        from dramaforge.prompts import build_prompt, build_request
+        from dramaforge.router import choose
+
+        # Add a real ref image + location plate + 2K first frame
+        ref_c = self.proj.p("refs", "c01_sheet.png")
+        ref_l = self.proj.p("refs", "l01_plate.png")
+        kf = self.proj.p("refs", "frames", "ep01_S01.png")
+        for p in (ref_c, ref_l, kf):
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(b"png")
+        self.proj.bible.characters[0].ref_images = ["refs/c01_sheet.png"]
+        self.proj.bible.locations[0].ref_images = ["refs/l01_plate.png"]
+        (self.proj.root / "bible.json").write_text(to_json(self.proj.bible), encoding="utf-8")
+        self.proj.config.video_providers = ["flow"]
+        (self.proj.root / "project.json").write_text(to_json(self.proj.config), encoding="utf-8")
+        self.proj = Project.load(self.proj.root)
+
+        s_hero = Shot(
+            id="S01", duration=4.0, size="MCU", kind="i2v",
+            first_frame="refs/frames/ep01_S01.png",
+            resolution="720p",
+            action="Azhe freezes and looks up sharply.",
+            location="l01", characters=["c01"],
+            lines=[Line(speaker="c01", text="我可以重抽嗎？", spoken_text="我可以，從抽嗎？", start=0.2, mode="native")],
+        )
+        s_vo = Shot(
+            id="S02", duration=4.0, size="MS", kind="ref2v",
+            action="Empty hallway.",
+            location="l01", characters=[],
+            lines=[Line(speaker="c01", text="編號98號重抽", spoken_text="編號九十八號，從抽", start=0.2, mode="vo")],
+        )
+        ep = Episode(number=1, title="精品工作流測試", shots=[s_hero, s_vo])
+        self.proj.save_episode(ep)
+        ep = self.proj.load_episode(1)
+
+        # 1. spoken_text goes to native video prompt (not raw text), and i2v with first_frame omits turnaround sheets
+        prompt = build_prompt(self.proj, ep.shots[0])
+        self.assertIn("我可以，從抽嗎？", prompt)
+        self.assertNotIn("我可以重抽嗎？", prompt)
+        self.assertIn("Animate smoothly from the provided first frame", prompt)
+        self.assertIn("Clear natural lip-sync", prompt)
+
+        req_i2v = build_request(self.proj, 1, ep.shots[0], "360p")
+        self.assertEqual(req_i2v.ref_images, [])
+        self.assertTrue(req_i2v.first_frame.endswith("ep01_S01.png"))
+
+        # 2. per-shot resolution="720p" overrides draft "360p" in router.choose
+        c_hero = choose(self.proj, 1, ep.shots[0], "360p")
+        c_std = choose(self.proj, 1, ep.shots[1], "360p")
+        self.assertEqual(c_hero.resolution, "720p")
+        self.assertEqual(c_std.resolution, "360p")
+
+        # 3. VO TTS uses spoken_text while Cue (burned subtitle) keeps original `text`
+        cues = synthesize_episode(self.proj, ep, log=lambda *_: None)
+        vo_cue = next(c for c in cues if c.shot == "S02")
+        self.assertEqual(vo_cue.text, "編號98號重抽")
+        meta = (self.proj.audio_dir(1) / "S02_L01.txt").read_text(encoding="utf-8")
+        self.assertIn("編號九十八號，從抽", meta)
+
 
 if __name__ == "__main__":
     unittest.main()

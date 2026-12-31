@@ -59,7 +59,8 @@ def candidates(project: Project, shot: Shot) -> list[str]:
 
 
 def choose(project: Project, episode: int, shot: Shot, resolution: str) -> Choice:
-    req = build_request(project, episode, shot, resolution)
+    target_res = shot.resolution or resolution
+    req = build_request(project, episode, shot, target_res)
     reasons: list[str] = []
     ranked: list[tuple[int, float, str, float, float | None, str]] = []
     for order, name in enumerate(candidates(project, shot)):
@@ -78,12 +79,12 @@ def choose(project: Project, episode: int, shot: Shot, resolution: str) -> Choic
         if "9:16" not in c.aspect_ratios:
             reasons.append(f"{name}: no 9:16")
             continue
-        res = c.fit_resolution(resolution)
+        res = c.fit_resolution(target_res)
         if res is None:
-            reasons.append(f"{name}: no {resolution}")
+            reasons.append(f"{name}: no {target_res}")
             continue
-        if res != resolution:
-            reasons.append(f"{name}: no {resolution}, using {res}")
+        if res != target_res:
+            reasons.append(f"{name}: no {target_res}, using {res}")
         fit = c.fit_duration(req.seconds)
         if fit is None:
             reasons.append(f"{name}: max {max(c.durations)}s < {req.seconds}s")

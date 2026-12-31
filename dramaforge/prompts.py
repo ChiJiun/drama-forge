@@ -40,36 +40,53 @@ ANGLE_SHIFT_RE = re.compile(
 def build_prompt(project: Project, shot: Shot) -> str:
     b = project.bible
     loc = b.location(shot.location)
+    keyframe_i2v = shot.kind == "i2v" and bool(shot.first_frame)
     parts = [f"Vertical 9:16 {SIZE_WORDS.get(shot.size, shot.size)}."]
+    if keyframe_i2v:
+        parts.append("Animate smoothly from the provided first frame, preserving exact subject identity, wardrobe, lighting, and set continuity.")
     if shot.camera:
         parts.append(f"Camera: {shot.camera}.")
-    if shot.size in {"ELS", "OTS", "POV", "ECU", "CU"} or ANGLE_SHIFT_RE.search(shot.camera or ""):
-        parts.append("Frame strictly from the specified camera angle and perspective; adapt the 3D environment naturally instead of copying a flat frontal backdrop.")
-    parts.append(f"Location: {loc.description}")
-    for i, cid in enumerate(shot.characters, start=1):
-        c = b.character(cid)
-        parts.append(f"Character {i} ({c.name}): {c.description}")
+    if not keyframe_i2v:
+        if shot.size in {"ELS", "OTS", "POV", "ECU", "CU"} or ANGLE_SHIFT_RE.search(shot.camera or ""):
+            parts.append("Frame strictly from the specified camera angle and perspective; adapt the 3D environment naturally instead of copying a flat frontal backdrop.")
+        parts.append(f"Location: {loc.description}")
+        for i, cid in enumerate(shot.characters, start=1):
+            c = b.character(cid)
+            parts.append(f"Character {i} ({c.name}): {c.description}")
+    elif shot.characters:
+        names = ", ".join(b.character(cid).name for cid in shot.characters)
+        parts.append(f"Subjects in frame: {names}.")
     parts.append(f"Action: {shot.action}")
     native = [ln for ln in shot.lines if ln.mode == "native"]
     vo = [ln for ln in shot.lines if ln.mode == "vo"]
     if native:
+        has_onscreen_speaker = False
         for ln in native:
             speaker = None if ln.speaker == "narrator" else b.character(ln.speaker)
             who, voice = (speaker.name, (speaker.voice or {}).get("style")) if speaker else ("narrator", None)
             how = "; ".join(f"{k}: {v}" for k, v in (("voice", voice), ("tone", ln.style)) if v)
             unseen = speaker is not None and speaker.id not in shot.characters
+            if not unseen:
+                has_onscreen_speaker = True
+            spoken = (ln.spoken_text or ln.text).strip()
             parts.append(f'{who}{" (" + how + ")" if how else ""} says {"from off screen, not seen, " if unseen else ""}'
-                         f'in Taiwanese Mandarin: "{ln.text}"')
+                         f'in Taiwanese Mandarin: "{spoken}"')
             if speaker and speaker.personality and speaker.personality != voice:
                 parts.append(f"Performance ({who}): {speaker.personality}.")
             if unseen and shot.characters and len(native) == 1:
                 parts.append("Whoever is in the frame listens with a closed mouth.")
+        if has_onscreen_speaker:
+            parts.append("Clear natural lip-sync matching the spoken Taiwanese Mandarin words, authentic conversational pacing, finish the line cleanly with a brief beat before the cut.")
     elif vo:
         parts.append("No one speaks on camera; mouths stay closed (voice-over added later).")
     else:
         parts.append("No dialogue.")
     if shot.sfx:
         parts.append(f"Sound: {shot.sfx}.")
+    if shot.characters:
+        parts.append("Natural human physics, subtle breathing, realistic eye blinks and micro-expressions, motivated cinematic lighting, shallow depth of field.")
+    else:
+        parts.append("Natural physical motion, motivated cinematic lighting, realistic textures and depth of field.")
     parts.append(f"Style: {b.style}")
     if b.negative:
         parts.append(f"Avoid: {avoid_list(b.negative)}")
@@ -81,20 +98,21 @@ def build_request(project: Project, episode: int, shot: Shot, resolution: str) -
     b = project.bible
     refs: list[str] = []
     labels: list[str] = []
-    for cid in shot.characters:
-        c = b.character(cid)
-        refs.extend(c.ref_images)
-        labels.extend([c.name] * len(c.ref_images))
-    loc = b.location(shot.location)
-    plate_override = (shot.location_plate or "").strip()
-    if plate_override.lower() in {"none", "omit", "off"}:
-        loc_refs: list[str] = []
-    elif plate_override:
-        loc_refs = [plate_override]
-    else:
-        loc_refs = list(loc.ref_images)
-    refs.extend(loc_refs)
-    labels.extend([f"the location ({loc.name})"] * len(loc_refs))
+    if not (shot.kind == "i2v" and shot.first_frame):
+        for cid in shot.characters:
+            c = b.character(cid)
+            refs.extend(c.ref_images)
+            labels.extend([c.name] * len(c.ref_images))
+        loc = b.location(shot.location)
+        plate_override = (shot.location_plate or "").strip()
+        if plate_override.lower() in {"none", "omit", "off"}:
+            loc_refs: list[str] = []
+        elif plate_override:
+            loc_refs = [plate_override]
+        else:
+            loc_refs = list(loc.ref_images)
+        refs.extend(loc_refs)
+        labels.extend([f"the location ({loc.name})"] * len(loc_refs))
     gen = shot.gen_seconds or shot.duration
     return VideoRequest(
         episode=episode,

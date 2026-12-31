@@ -76,8 +76,8 @@ def build_vo_track(cues, total: float, dst: Path) -> Path:
         parts.append(f"[{i}:a]aresample=48000,aformat=channel_layouts=stereo,adelay={ms}|{ms}[v{i}]")
     mix = "".join(f"[v{i}]" for i in range(len(voiced)))
     parts.append(f"{mix}amix=inputs={len(voiced)}:normalize=0:dropout_transition=0,"
-                 f"apad,atrim=0:{total:.3f}[out]")
-    cmd += ["-filter_complex", ";".join(parts), "-map", "[out]", "-c:a", "pcm_s16le", str(dst)]
+                 f"apad=whole_dur={total:.3f},atrim=0:{total:.3f}[out]")
+    cmd += ["-filter_complex", ";".join(parts), "-map", "[out]", "-t", f"{total:.3f}", "-c:a", "pcm_s16le", str(dst)]
     _run(cmd)
     return dst
 

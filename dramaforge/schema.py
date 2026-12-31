@@ -151,6 +151,7 @@ class Line:
     # "caption" = on-screen text only (e.g. a written rule), no voice
     mode: str = "vo"
     style: str = ""  # delivery hint for TTS, e.g. "whisper, nervous"
+    spoken_text: str = ""  # optional pronunciation override for video/TTS; subtitles still show `text`
 
 
 @dataclass
@@ -190,6 +191,7 @@ class Shot:
     sfx_cues: list[SfxCue] = field(default_factory=list)  # post-production overlaid SFX
     keep_native_audio: bool = True  # mix the model's ambience under VO
     provider: str | None = None  # pin a provider for this shot
+    resolution: str | None = None  # optional per-shot resolution override (e.g. "720p" for hero shots)
     # Continuity: start this shot from the frame where `continue_from` is cut.
     # The pipeline extracts that frame from the earlier shot's selected take and
     # uses it as first_frame, so action/lighting/wardrobe carry across the cut.

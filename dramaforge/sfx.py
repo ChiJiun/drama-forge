@@ -207,8 +207,8 @@ def build_sfx_track(project: Project, ep: Episode, total: float, bdir: Path) -> 
                      f"volume={gain_db:.2f}dB,adelay={ms}|{ms}[sx{i}]")
     mix = "".join(f"[sx{i}]" for i in range(len(items)))
     parts.append(f"{mix}amix=inputs={len(items)}:normalize=0:dropout_transition=0,"
-                 f"aformat=channel_layouts=stereo,apad,atrim=0:{total:.3f}[out]")
-    cmd += ["-filter_complex", ";".join(parts), "-map", "[out]", "-c:a", "pcm_s16le",
+                 f"aformat=channel_layouts=stereo,apad=whole_dur={total:.3f},atrim=0:{total:.3f}[out]")
+    cmd += ["-filter_complex", ";".join(parts), "-map", "[out]", "-t", f"{total:.3f}", "-c:a", "pcm_s16le",
             "-ar", str(SAMPLE_RATE), "-ac", "2", str(dst)]
     _run_ffmpeg(cmd)
     return dst

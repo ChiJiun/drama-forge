@@ -10,6 +10,7 @@ from pathlib import Path
 from .base import ProviderError
 from .edge_tts import EdgeTTS
 from .elevenlabs import ElevenLabsTTS
+from .f5_tts import F5TTSProvider
 from .fal_seedance import VERSIONS as SEEDANCE_VERSIONS
 from .fal_seedance import FalSeedanceVideo
 from .flow_handoff import HANDOFF, FlowHandoffImage, FlowHandoffVideo, GeminiAppImage, GeminiAppVideo
@@ -42,7 +43,7 @@ def image_provider(name: str, project_root: Path | None = None):
 
 
 def tts_provider(name: str):
-    table = {"mock": MockTTS, "edge-tts": EdgeTTS, "gemini-tts": GeminiTTS, "elevenlabs": ElevenLabsTTS}
+    table = {"mock": MockTTS, "edge-tts": EdgeTTS, "f5-tts": F5TTSProvider, "gemini-tts": GeminiTTS, "elevenlabs": ElevenLabsTTS}
     if name not in table:
         raise ProviderError(f"unknown TTS provider {name!r}; known: {sorted(table)}")
     return table[name]()
@@ -59,4 +60,4 @@ def workflow_family(name: str) -> list[str]:
 
 VIDEO_PROVIDERS = ["mock", "gemini-omni", *SEEDANCE_VERSIONS, "flow", "gemini-app"]
 IMAGE_PROVIDERS = ["mock", "gemini-image", "flow", "gemini-app"]
-TTS_PROVIDERS = ["mock", "edge-tts", "gemini-tts", "elevenlabs"]
+TTS_PROVIDERS = ["mock", "edge-tts", "f5-tts", "gemini-tts", "elevenlabs"]

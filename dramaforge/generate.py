@@ -390,7 +390,8 @@ def file_flow_clips(project: Project, live: _Live, shot: Shot, *, resolution: st
         card = json.loads(card_file.read_text(encoding="utf-8")) if card_file.exists() else {}
         flow = video_provider(card.get("provider", "flow"), project.root)  # the tool the card was for
         cont = _continuity_path(project, ep, shot)
-        req = _provider_request(project, ep, shot, flow, flow.caps.fit_resolution(resolution) or "720p", None,
+        target_res = shot.resolution or resolution
+        req = _provider_request(project, ep, shot, flow, flow.caps.fit_resolution(target_res) or "720p", None,
                                 cont and cont[0])
         req.seconds = flow.caps.fit_duration(req.seconds) or req.seconds
         req.replaces, req.takes = card.get("replaces"), card.get("takes", 1)
@@ -428,8 +429,9 @@ def collect_open_job(project: Project, live: _Live, shot: Shot, out: Path, job: 
     now = _provider_request(project, ep, shot, prov, req.resolution, None, cont and cont[0])
     now.seconds = prov.caps.fit_duration(now.seconds) or now.seconds
     # file names, not paths: the project folder may have moved to another machine since
+    target_res = shot.resolution or resolution
     outdated = _essence(now) != _essence(req) or \
-        resolution_lines(req.resolution) < resolution_lines(prov.caps.fit_resolution(resolution) or resolution)
+        resolution_lines(req.resolution) < resolution_lines(prov.caps.fit_resolution(target_res) or target_res)
     try:
         _file_take(project, live, shot, prov.name, req, res, _job_cost(project, job), ledger, log,
                    over=over, outdated=outdated)
@@ -500,7 +502,7 @@ def generate_shot(project: Project, live: _Live, shot: Shot, *, resolution: str,
         budget -= 1
         _check_budget(project, shot, choice, ledger, log)
         prov = video_provider(choice.provider, project.root)
-        req = _provider_request(project, ep, shot, prov, choice.resolution or resolution, choice.gen_seconds, cont)
+        req = _provider_request(project, ep, shot, prov, choice.resolution or shot.resolution or resolution, choice.gen_seconds, cont)
         req.replaces, req.takes = shot.selected_take if reselect else None, takes
         out = next_take_path(project, ep.number, shot, choice.provider)
         try:

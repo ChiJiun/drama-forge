@@ -47,7 +47,8 @@ def _voice_line(project: Project, ep: Episode, shot, i: int, ln) -> tuple[str, s
     prov_name, voice = _voice_for(project, ln.speaker)
     wav = project.audio_dir(ep.number) / f"{shot.id}_L{i + 1:02d}.wav"
     meta = wav.with_suffix(".txt")
-    key = f"{prov_name}|{voice}|{ln.style}|{ln.text}"
+    spoken = (ln.spoken_text or ln.text).strip()
+    key = f"{prov_name}|{voice}|{ln.style}|{spoken}"
     return prov_name, voice, wav, meta, key, wav.exists() and meta.exists() and meta.read_text(encoding="utf-8") == key
 
 
@@ -89,14 +90,15 @@ def synthesize_episode(project: Project, ep: Episode, log=print) -> list[Cue]:
                         if not prov.available():
                             continue
                         v = voice if name == prov_name else "narrator"
+                        spoken = (ln.spoken_text or ln.text).strip()
                         try:
-                            prov.synthesize(TTSRequest(text=ln.text, voice=v, style=ln.style), wav)
+                            prov.synthesize(TTSRequest(text=spoken, voice=v, style=ln.style), wav)
                         except (ProviderError, OSError) as e:
                             last_err = e
                             continue
                         meta.write_text(key, encoding="utf-8")
                         ledger.record(kind="tts", episode=ep.number, shot=shot.id, tool=name,
-                                      model=prov.model, prompt=ln.text, refs=[], output=wav,
+                                      model=prov.model, prompt=spoken, refs=[], output=wav,
                                       seconds=audio_duration(wav),
                                       extra={"voice": v, "style": ln.style, "speaker": ln.speaker})
                         break

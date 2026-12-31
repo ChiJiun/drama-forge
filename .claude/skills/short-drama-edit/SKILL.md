@@ -18,12 +18,21 @@ license: MIT
 ## 聲音
 
 - **先跑自動 QA 再人工聽審**：`python -m dramaforge qa 專案 -e N --backend heuristic` 會自動抓出無聲原生對白（`< -50 dB`）與尾音疑似切字（最後 0.15 秒 `> -24 dB`）；加上 `--asr` 可比對中文字幕準確率，`--apply` 會自動把未過關版本取消選用。
-- **影片模型講的台詞（`native`）**：字幕照劇本，聲音要有人聽過才算數。你聽不到聲音，就寫「聲音未檢查」。
-- **每個角色從頭到尾同一個聲音**：聽起來像換人，就重生那一鏡，或整個角色改用配音。若中文多音字或數字念歪，先改台詞寫法（阿拉伯數字改中文、長句加逗號氣口）再重生；或改用內建免費台灣國語 `edge-tts` provider（`pip install edge-tts`，預設 `zh-TW-HsiaoChenNeural`／`male`=`zh-TW-YunJheNeural`／`system`=`zh-TW-HsiaoYuNeural`，免顯卡免 API Key）或付費 `elevenlabs`。
+- **雙軌音訊原則**：
+  - **螢幕內開口對白（`native`）**：優先保留影片模型原生口型與環境音，字幕自動顯示 `text`。遇多音字或數字念歪，在分鏡填 `"spoken_text"` 同音替換（如「重抽」→「從抽」、數字寫中文、長句加逗號氣口）後重抽該鏡，**不改原始字幕 `text`**；不要硬拿 TTS 蓋過正在張嘴的近景畫面，容易對不上嘴型且產生死寂感。
+  - **畫外音／系統廣播／旁白（`vo`）**：由 TTS 合成並混音，確保全集音色 100% 一致。支援免費台灣國語 `edge-tts`（`zh-TW-HsiaoChenNeural`／`zh-TW-HsiaoYuNeural`；注意微軟伺服器偶發單一聲線斷線，切換其他聲線即可）、免費本機零樣本音色克隆 `f5-tts`（用原片乾淨人聲 5–10 秒作參考音檔）、或付費 `elevenlabs`。同樣支援 `spoken_text` 校正發音而不改字幕。
 - **逐鏡音效（`sfx_cues`）與多段配樂（`bgm_segments`）**：
+  - 每集**務必配置合法 BGM**（或在靜音段落留環境底噪），避免切進字卡或台詞間隙時出現死寂斷裂。
   - 可在各鏡頭填 `sfx_cues` 套用 8 種內建免費程序化音效（`preset:ding`、`chime`、`buzz`、`whoosh`、`impact`、`glitch`、`heartbeat`、`click`）或自備音效檔。
-  - 可在分鏡檔填 `bgm` 或多段 `bgm_segments`（依起訖鏡頭切換曲目與音量，並在反轉／吐槽字卡前填 `"track": "silence"` 製造 0.5–1 秒抽空留白）；有台詞時預設會自動側鏈壓低音量。
+  - 可在分鏡檔填 `bgm` 或多段 `bgm_segments`（依起訖鏡頭切換曲目與音量，並在反轉／吐槽字卡前填 `"file": "silence"` 製造 0.5–1 秒抽空留白）；有台詞時預設會自動側鏈壓低音量。
 - **音樂版權紅線**：嚴禁直接從紅果短劇、抖音、商用影視平台或未授權網站擷取 BGM。所有配樂必須為合法可商用／免版稅來源（CC0、Pixabay Music、YouTube Audio Library、或具商用授權之 AI 配樂），放進專案後務必記下授權來源與網址以供比賽申報。
+
+## 終剪潤飾（選配，但能大幅拉高成片質感）
+
+`dramaforge build` 負責把粗剪、字幕、音量響度（-14 LUFS）與 1080×1920 24fps 規格做到一次到位；若要進一步達到市面精品短劇水準，可把 `build/epNN/` 的組片素材與 `out/epNN_final.mp4` 匯入 **剪映／CapCut 或 DaVinci Resolve** 做 15–30 分鐘終剪：
+1. **統一電影 LUT 調色**：把不同鏡頭的色溫、對比與飽和度拉平，消除 AI 片段接縫感。
+2. **J-cut / L-cut 聲音交疊**：讓下一鏡的台詞或環境音提早 0.2 秒進來，節奏立刻順滑。
+3. **動態字卡與節奏微調**：替系統結算／手機通知加上微動畫與音效打點，並重新跑 `python -m dramaforge check 影片 專案` 確認符合比賽規格。
 
 ## 看成片
 

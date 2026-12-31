@@ -15,11 +15,11 @@ license: MIT
 | 1. 寫劇本 | 編劇 | `short-drama-write` | `script-writer.md` 格式的稿；任何格式的原稿也收 |
 | 2. 審劇本 | 沒參與寫稿的 subagent | `short-drama-review` | 沒有「必修」 |
 | 3. 拆分鏡 | 你 | `short-drama-storyboard` | `script-template.md` 格式的分鏡稿，`import` 成功 |
-| 4. 定裝圖、場景圖 | 你 | `short-drama-art` | 每個角色與場景一張，沒有假字 |
+| 4. 定裝圖、場景圖、2K 首影格 | 你 | `short-drama-art` | 角色與場景無假字；關鍵鏡先出 2K 劇照首影格（`first_frame` + `i2v`） |
 | 5. 確認分鏡 | **使用者** | `run` 會做好分鏡頁 | 使用者同意後 `approve` |
-| 6. 生成 | 你 | `short-drama-produce` | 每一鏡都有選好的版本 |
-| 7. 審片 | 沒寫 prompt 的 subagent | `short-drama-review` | 每一鏡都有 pass |
-| 8. 剪輯 | 你 | `short-drama-edit` | `spec: OK` |
+| 6. 生成 | 你 | `short-drama-produce` | 關鍵鏡 `720p`＋多抽挑最好，每一鏡都有選好的版本 |
+| 7. 審片 | 沒寫 prompt 的 subagent | `short-drama-review` | 每一鏡都有 pass（含原生對白聽審與 `spoken_text` 校正） |
+| 8. 剪輯 | 你 | `short-drama-edit` | 雙軌音訊＋合法 BGM＋`spec: OK`（可選進剪映做 LUT/J-cut 終剪） |
 | 9. 確認成片 | **使用者** | 從頭看完並聽完 | 使用者同意後 `approve --final` |
 
 ## 收到劇本時
@@ -63,6 +63,13 @@ python -m dramaforge workflow 專案資料夾 seedance --budget 15            # 
 - 換到付費工具前先問使用者整部最多花多少，填在 `--budget`。沒填的話 `run` 會停下來問。
 - 只有使用者能決定切換，也只有使用者能登入。`--account` 只是好認的名稱，不要填信箱或密碼。
 - 同一集中途換工具，臉和色調可能會跑掉。能撐到一集做完再換最好。
+
+## 精品品質核心原則（必守）
+
+- **先圖後片（Keyframe-First）**：定裝圖與場景圖是用來先在 Flow 圖片模式（Nano Banana 3，0 點數）產出 **2K 電影感首影格**，再切 `kind: "i2v"`（Frames to Video）動畫化；不要全程把四面圖＋空景硬丟 `ref2v`，容易產生貼圖浮空感。
+- **關鍵鏡 `720p` 分級**：開頭前 3 秒鉤子、情緒高潮特寫、片尾懸念這 4–6 鏡，在分鏡 JSON 填 `"resolution": "720p"`；過場鏡頭用 `360p`＋免費升級，兼顧點數與畫質。
+- **雙軌音訊＋`spoken_text` 防呆**：螢幕內張嘴說話一律用 `mode: "native"`（影片模型原生對白，嘴型自然），遇多音字／數字念歪時改填 `spoken_text` 同音替換，**不改原始字幕 `text`**；畫外音／系統廣播才用 `mode: "vo"`（TTS）。
+- **配樂與字卡節奏**：每集必配合法授權 BGM，靜態字卡不超過 3 張（≤ 12% 片長）。
 
 ## 分工
 
