@@ -11,7 +11,7 @@
 
 - **零外部套件依賴**：純 Python 3.10+ 標準函式庫 + `ffmpeg`（含 `libass`、`libx264` 與中文字型），無金鑰也能用 `mock` 離線跑完整集。
 - **可替換供應商（零預算到付費皆可）**：
-  - **影片**：Google Flow（工作卡交接給瀏覽器 agent，支援 **2–4 張安全平行排隊**加速）、Gemini App、Gemini Omni Flash 1.2、Seedance 2.0／Fast／2.5／2.6（fal.ai）、內建真字型 `textcard`、`mock`。
+  - **影片**：Google Flow（工作卡交接給瀏覽器 agent，支援 **2–4 張安全平行排隊**加速）、Gemini App、Gemini Omni Flash 1.2、Seedance 2.0／Fast／2.5／2.6（fal.ai）、Open Higgsfield API（Happy Wan／Seedance 2.5／2.0／Kling 4.0／MAGI-2）、內建真字型 `textcard`、`mock`。
   - **圖片**：Google Flow（Nano Banana）、Gemini App、Gemini Image、`mock`。
   - **配音**：免費台灣國語 `edge-tts`（`zh-TW-*`）、免費本機聲紋克隆 `f5-tts`、Gemini TTS、ElevenLabs、`mock`。
 - **連戲與視覺一致性**：
