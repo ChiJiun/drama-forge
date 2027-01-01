@@ -263,86 +263,87 @@ def _hud_ass_rows(ep: Episode, spec: OutputSpec) -> list[str]:
                 move = f"\\move({x},{y + slide},{x},{y},0,200)" if slide else f"\\pos({x},{y})"
                 rows.append(
                     f"Dialogue: {layer},{st},{en},HUD,,0,0,0,,"
-                    f"{{\\an{align}{move}{fade}\\fn{font}\\fs{size}\\b{1 if bold else 0}\\bord2\\shad1"
-                    f"\\1c&H{color}&\\3c&H100E0C&}}{_esc(text)}"
+                    f"{{\\an{align}{move}{fade}\\fn{font}\\fs{size}\\b{1 if bold else 0}\\bord3\\shad2"
+                    f"\\1a&H00&\\3a&H20&\\1c&H{color}&\\3c&H080604&}}{_esc(text)}"
                 )
 
             if style == "stat":
                 # Sleek game-stat bars: e.g. ["智力:92", "努力:98"]
-                card_w, card_x = 840, (W - 840) // 2
-                row_h = 84
-                card_h = 48 + len(ov.lines) * row_h
-                add_box(base_layer, card_x + 4, y_base + 12, card_w, card_h, "000000", alpha="65", blur=14, r=24)
-                add_box(base_layer + 1, card_x, y_base, card_w, card_h, "48C2F0", alpha="35", r=24)
-                add_box(base_layer + 2, card_x + 3, y_base + 3, card_w - 6, card_h - 6, "1A1510", alpha="1C", r=22)
+                card_w, card_x = 900, (W - 900) // 2
+                row_h = 94
+                card_h = 52 + len(ov.lines) * row_h
+                add_box(base_layer, card_x + 4, y_base + 14, card_w, card_h, "000000", alpha="50", blur=16, r=24)
+                add_box(base_layer + 1, card_x - 3, y_base - 3, card_w + 6, card_h + 6, "48D2FF", alpha="20", r=26)
+                add_box(base_layer + 2, card_x, y_base, card_w, card_h, "120E0A", alpha="0C", r=24)
                 for idx, raw in enumerate(ov.lines):
-                    ry = y_base + 24 + idx * row_h
+                    ry = y_base + 26 + idx * row_h
                     m = re.match(r"^([^:：]+)[:：]\s*(\d+(?:\.\d+)?)", raw.strip())
                     if m:
                         label, val = m.group(1).strip(), max(0.0, min(100.0, float(m.group(2))))
-                        add_txt(base_layer + 4, card_x + 44, ry + 42, label, 46, "F8F5EE", align=4)
-                        bar_x, bar_y, bar_w, bar_h = card_x + 210, ry + 24, 460, 32
-                        fill_w = max(24, int(round(bar_w * (val / 100.0))))
-                        add_box(base_layer + 3, bar_x, bar_y, bar_w, bar_h, "3A342C", alpha="25", r=14)
-                        add_box(base_layer + 4, bar_x, bar_y, fill_w, bar_h, "48D2FF", alpha="00", r=14)
-                        add_txt(base_layer + 5, card_x + card_w - 44, ry + 42, f"{int(val)}", 50, "48D2FF", align=6)
+                        add_txt(base_layer + 4, card_x + 42, ry + 47, label, 58, "FFFFFF", align=4)
+                        bar_x, bar_y, bar_w, bar_h = card_x + 215, ry + 26, 495, 38
+                        fill_w = max(28, int(round(bar_w * (val / 100.0))))
+                        add_box(base_layer + 3, bar_x, bar_y, bar_w, bar_h, "3A342C", alpha="15", r=16)
+                        add_box(base_layer + 4, bar_x, bar_y, fill_w, bar_h, "48D8FF", alpha="00", r=16)
+                        add_txt(base_layer + 5, card_x + card_w - 40, ry + 47, f"{int(val)}", 64, "58E0FF", align=6)
                     else:
-                        add_txt(base_layer + 4, W // 2, ry + 42, raw, 44, "F8F5EE", align=5)
+                        add_txt(base_layer + 4, W // 2, ry + 47, raw, 54, "FFFFFF", align=5)
                 continue
 
             if style == "toast":
                 # Modern dark iOS/smartphone push notification sliding down from top
-                card_w, card_x = 920, (W - 920) // 2
-                card_h = 84 + len(ov.lines) * 66
+                card_w, card_x = 940, (W - 940) // 2
+                card_h = 92 + len(ov.lines) * 78
                 joined = " ".join(ov.lines)
-                dot_col = "72E068" if ("+" in joined or "＋" in joined) else "48C2F0"
-                add_box(base_layer, card_x + 4, y_base + 14, card_w, card_h, "000000", alpha="55", blur=18, r=38, slide=-120)
-                add_box(base_layer + 1, card_x, y_base, card_w, card_h, "322C28", alpha="12", r=38, slide=-120)
-                add_box(base_layer + 2, card_x + 36, y_base + 34, 28, 28, dot_col, alpha="00", r=9, slide=-120)
-                add_txt(base_layer + 3, card_x + 80, y_base + 48, "即時通知", 32, "B8B2AA", align=4, bold=False, slide=-120)
+                dot_col = "72F068" if ("+" in joined or "＋" in joined) else "48D2FF"
+                add_box(base_layer, card_x + 4, y_base + 14, card_w, card_h, "000000", alpha="48", blur=18, r=38, slide=-120)
+                add_box(base_layer + 1, card_x - 2, y_base - 2, card_w + 4, card_h + 4, "686058", alpha="40", r=40, slide=-120)
+                add_box(base_layer + 2, card_x, y_base, card_w, card_h, "1E1A16", alpha="0A", r=38, slide=-120)
+                add_box(base_layer + 3, card_x + 38, y_base + 34, 30, 30, dot_col, alpha="00", r=9, slide=-120)
+                add_txt(base_layer + 4, card_x + 84, y_base + 49, "即時通知", 38, "D8D2CA", align=4, bold=True, slide=-120)
                 for idx, line in enumerate(ov.lines):
-                    col = "7AE870" if ("+" in line or "＋" in line) else ("6868FF" if ("-" in line or "－" in line) else "F8F6F2")
-                    sz = 52 if idx == 0 else 42
-                    add_txt(base_layer + 4, card_x + 44, y_base + 108 + idx * 64, line, sz, col, align=4, bold=(idx == 0), slide=-120)
+                    col = "7CFF70" if ("+" in line or "＋" in line) else ("7884FF" if ("-" in line or "－" in line) else "FFFFFF")
+                    sz = 64 if idx == 0 else 50
+                    add_txt(base_layer + 5, card_x + 44, y_base + 122 + idx * 76, line, sz, col, align=4, bold=True, slide=-120)
                 continue
 
             if style == "badge":
                 # Sleek semiconductor / corporate scan badge pill
-                card_w, card_x = 840, (W - 840) // 2
-                card_h = 180 if len(ov.lines) >= 2 else 120
-                add_box(base_layer, card_x + 4, y_base + 12, card_w, card_h, "000000", alpha="60", blur=16, r=24)
-                add_box(base_layer + 1, card_x, y_base, card_w, card_h, "281E14", alpha="14", r=24)
-                add_box(base_layer + 2, card_x, y_base, 14, card_h, "F0B440", alpha="00", r=6)
+                card_w, card_x = 880, (W - 880) // 2
+                card_h = 200 if len(ov.lines) >= 2 else 130
+                add_box(base_layer, card_x + 4, y_base + 12, card_w, card_h, "000000", alpha="50", blur=16, r=24)
+                add_box(base_layer + 1, card_x, y_base, card_w, card_h, "1C140E", alpha="0A", r=24)
+                add_box(base_layer + 2, card_x, y_base, 16, card_h, "58D0FF", alpha="00", r=6)
                 if len(ov.lines) >= 2:
-                    add_txt(base_layer + 3, card_x + 48, y_base + 62, ov.lines[0], 54, "FFFFFF", align=4, bold=True)
-                    add_txt(base_layer + 3, card_x + 48, y_base + 128, "  ".join(ov.lines[1:]), 40, "F0B440", align=4, bold=True)
+                    add_txt(base_layer + 3, card_x + 52, y_base + 68, ov.lines[0], 64, "FFFFFF", align=4, bold=True)
+                    add_txt(base_layer + 3, card_x + 52, y_base + 142, "  ".join(ov.lines[1:]), 48, "58D8FF", align=4, bold=True)
                 else:
-                    add_txt(base_layer + 3, W // 2, y_base + 60, ov.lines[0], 50, "FFFFFF", align=5, bold=True)
+                    add_txt(base_layer + 3, W // 2, y_base + 65, ov.lines[0], 58, "FFFFFF", align=5, bold=True)
                 continue
 
             # Default: "alert" (crimson) or "reward" (gold) cinematic dark-glass HUD banner
             is_alert = style == "alert" or any(k in " ".join(ov.lines) for k in ("負債", "地獄", "警告", "扣除", "鎖定"))
-            accent = "5252F0" if is_alert else "48C8F2"  # BGR crimson or luminous gold
-            pill_bg = "24183E" if is_alert else "1A2C3A"
-            card_w, card_x = 900, (W - 900) // 2
+            accent = "5A5AFF" if is_alert else "52D4FF"  # BGR bright crimson or luminous gold
+            pill_bg = "22143A" if is_alert else "182A38"
+            card_w, card_x = 940, (W - 940) // 2
             eyebrow = ov.lines[0] if len(ov.lines) >= 2 else ""
             body = ov.lines[1:] if eyebrow else ov.lines
-            card_h = (96 if eyebrow else 44) + len(body) * 74 + 34
-            add_box(base_layer, card_x + 4, y_base + 14, card_w, card_h, "000000", alpha="55", blur=18, r=26)
-            add_box(base_layer + 1, card_x - 3, y_base - 3, card_w + 6, card_h + 6, accent, alpha="38", r=28)
-            add_box(base_layer + 2, card_x, y_base, card_w, card_h, "18120E", alpha="18", r=26)
-            add_box(base_layer + 3, card_x, y_base, card_w, 8, accent, alpha="00", r=4)
+            card_h = (106 if eyebrow else 48) + len(body) * 86 + 38
+            add_box(base_layer, card_x + 4, y_base + 14, card_w, card_h, "000000", alpha="45", blur=18, r=26)
+            add_box(base_layer + 1, card_x - 3, y_base - 3, card_w + 6, card_h + 6, accent, alpha="18", r=28)
+            add_box(base_layer + 2, card_x, y_base, card_w, card_h, "120D0A", alpha="0B", r=26)
+            add_box(base_layer + 3, card_x, y_base, card_w, 10, accent, alpha="00", r=4)
             y_cur = y_base + 30
             if eyebrow:
-                pw = min(460, max(240, int(len(eyebrow) * 44 + 70)))
-                add_box(base_layer + 4, W // 2 - pw // 2, y_cur, pw, 54, pill_bg, alpha="10", r=27)
-                add_txt(base_layer + 5, W // 2, y_cur + 27, eyebrow, 36, accent, align=5, bold=True)
-                y_cur += 74
+                pw = min(500, max(280, int(len(eyebrow) * 52 + 80)))
+                add_box(base_layer + 4, W // 2 - pw // 2, y_cur, pw, 62, pill_bg, alpha="08", r=31)
+                add_txt(base_layer + 5, W // 2, y_cur + 31, eyebrow, 44, accent, align=5, bold=True)
+                y_cur += 84
             for idx, line in enumerate(body):
                 is_tag = idx == len(body) - 1 and len(body) >= 2 and len(line) <= 6
-                col = accent if is_tag else "FAF8F5"
-                sz = 46 if is_tag else 52
-                add_txt(base_layer + 5, W // 2, y_cur + 36 + idx * 72, line, sz, col, align=5, bold=True)
+                col = accent if is_tag else "FFFFFF"
+                sz = 58 if is_tag else 64
+                add_txt(base_layer + 5, W // 2, y_cur + 42 + idx * 84, line, sz, col, align=5, bold=True)
     return rows
 
 
