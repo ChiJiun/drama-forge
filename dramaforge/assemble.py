@@ -183,10 +183,10 @@ def assemble_episode(project: Project, ep: Episode, *, fontsdir: str | None = No
           "-c", "copy", picture.name], cwd=bdir)
     total = ep.duration
 
-    # 3) voice-over + subtitles
+    # 3) voice-over + subtitles (with optional animated HUD overlays)
     cues = synthesize_episode(project, ep, log=log)
     vo = build_vo_track(cues, total, bdir / "vo.wav")
-    ass = write_ass(cues, spec, bdir / "subs.ass")
+    ass = write_ass(cues, spec, bdir / "subs.ass", ep=ep)
     write_srt(cues, bdir / "subs.srt")
 
     # 4) optional L-cut native track, SFX layer, per-location room tone, and BGM, then final mix + grade + burn-in
@@ -242,22 +242,40 @@ def assemble_episode(project: Project, ep: Episode, *, fontsdir: str | None = No
     mix_labels: list[str] = []
 
     if has_vo:
-        split = 2 + (1 if bgm_idx is not None else 0) + (1 if amb_idx is not None else 0)
-        fc += [f"[1:a]asplit={split}[vo]" + "".join(f"[sc{i}]" for i in range(split - 1)),
-               f"{nat_src}volume=-6dB[nat0]",
-               "[nat0][sc0]sidechaincompress=threshold=0.03:ratio=6:attack=15:release=350[nat]"]
+        # Keep native protagonist dialogue at full 0dB (only duck it during active VO bursts),
+        # and duck BGM against BOTH VO and native dialogue so neither is ever buried by music.
+        vo_chain = "[1:a]aresample=48000,aformat=channel_layouts=stereo"
+        if spec.vo_reverb:
+            vo_chain += ",aecho=0.8:0.86:32|64:0.16|0.08"
+        vo_chain += ",asplit=3[vo][vo_sc_nat][vo_sc_mix]"
+        fc += [
+            vo_chain,
+            f"{nat_src}aresample=48000,aformat=channel_layouts=stereo[nat_raw]",
+            "[nat_raw][vo_sc_nat]sidechaincompress=threshold=0.04:ratio=4:attack=12:release=250[nat_ducked]",
+        ]
+        need_speech_bus = bgm_idx is not None or amb_idx is not None
+        if need_speech_bus:
+            bus_splits = (1 if bgm_idx is not None else 0) + (1 if amb_idx is not None else 0)
+            fc += [
+                "[nat_ducked]asplit=2[nat][nat_sc_mix]",
+                "[vo_sc_mix][nat_sc_mix]amix=inputs=2:normalize=0:duration=first"
+                + (f",asplit={bus_splits}" + "".join(f"[sp{i}]" for i in range(bus_splits))
+                   if bus_splits > 1 else "[sp0]"),
+            ]
+        else:
+            fc += ["[nat_ducked]anull[nat]", "[vo_sc_mix]anullsink"]
         mix_labels += ["[vo]", "[nat]"]
-        sc_cursor = 1
+        sp_cursor = 0
         if bgm_idx is not None:
             gain_part = "" if bgm_premixed else f",volume={ep.bgm_gain_db}dB"
             fc += [f"[{bgm_idx}:a]aresample=48000,aformat=channel_layouts=stereo{gain_part},"
                    f"atrim=0:{total:.3f}[bg0]",
-                   f"[bg0][sc{sc_cursor}]sidechaincompress=threshold=0.03:ratio=8:attack=15:release=500[bg]"]
+                   f"[bg0][sp{sp_cursor}]sidechaincompress=threshold=0.03:ratio=6:attack=15:release=400[bg]"]
             mix_labels.append("[bg]")
-            sc_cursor += 1
+            sp_cursor += 1
         if amb_idx is not None:
             fc += [f"[{amb_idx}:a]aresample=48000,aformat=channel_layouts=stereo,atrim=0:{total:.3f}[amb0]",
-                   f"[amb0][sc{sc_cursor}]sidechaincompress=threshold=0.03:ratio=3:attack=20:release=400[amb]"]
+                   f"[amb0][sp{sp_cursor}]sidechaincompress=threshold=0.03:ratio=3:attack=20:release=350[amb]"]
             mix_labels.append("[amb]")
     elif bgm_idx is not None:
         # Native-dialogue episode with BGM: keep native audio full-scale and duck BGM against it

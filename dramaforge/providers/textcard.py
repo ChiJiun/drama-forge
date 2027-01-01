@@ -149,7 +149,9 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 def layout(carrier: str, style: str, lines: list[str]) -> _Ass:
     """Colours are ASS style, blue-green-red (BBGGRR)."""
     look, font = carrier + style, HAND if "手寫" in style else PRINT
-    if any(k in look for k in ("系統", "結算", "介面", "HUD", "hud")):
+    joined_all = " ".join(lines)
+    is_hud_content = any(k in joined_all for k in ("伺服器", "地獄級", "任務完成", "自訂任務", "NPC", "派班指令", "家庭契約"))
+    if any(k in look for k in ("系統", "結算", "介面", "HUD", "hud")) or is_hud_content:
         # Dark translucent cinematic HUD / system card with semantic gold or crimson accent
         joined = " ".join(lines)
         warn = any(k in joined for k in ("負債", "地獄", "警告", "失敗", "扣除", "歸零"))

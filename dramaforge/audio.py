@@ -1,6 +1,7 @@
 """Voice-over (TTS per line) and Traditional Chinese subtitles (ASS, burned in)."""
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -197,8 +198,156 @@ def _esc(text: str) -> str:
     return text.replace("\\", "＼").replace("{", "｛").replace("}", "｝")
 
 
-def write_ass(cues: list[Cue], spec: OutputSpec, path: Path) -> Path:
-    per_line = max(8, (spec.width - 2 * 60) // spec.subtitle_font_size)
+_HIGHLIGHT_RE = re.compile(
+    r"([＋+－-]?[0-9,]+(?:\s*[萬億元間歲個分鐘秒%])?|"
+    r"[零一二兩三四五六七八九十百千萬]+(?:萬|億|元|間|歲|分|分鐘|秒|年|支|個|次|倍)?|"
+    r"NPC|TS MC HOTDOG|地獄級)"
+)
+
+
+def _highlight_cjk(text: str) -> str:
+    """Highlight key numbers/amounts/terms in warm gold while keeping other text crisp white."""
+    def _sub(m: re.Match[str]) -> str:
+        tok = m.group(1)
+        # Skip single standalone Chinese numerals like "一個" or "一" unless paired with a unit/multi-char number
+        if len(tok) == 1 and not tok.isdigit():
+            return tok
+        if tok in {"一個", "一次", "一點", "一下", "一樣", "一起", "一切", "一直", "第一", "兩位"}:
+            return tok
+        return r"{\c&H0048D6FF&}" + tok + r"{\c&H00FFFFFF&}"
+    return _HIGHLIGHT_RE.sub(_sub, text)
+
+
+def _rbox_path(w: int, h: int, r: int = 20) -> str:
+    k = round(r * 0.45)
+    return (f"m {r} 0 l {w - r} 0 b {w - k} 0 {w} {k} {w} {r} l {w} {h - r} "
+            f"b {w} {h - k} {w - k} {h} {w - r} {h} l {r} {h} b {k} {h} 0 {h - k} 0 {h - r} "
+            f"l 0 {r} b 0 {k} {k} 0 {r} 0")
+
+
+def _hud_ass_rows(ep: Episode, spec: OutputSpec) -> list[str]:
+    """Render Shot.hud_overlays as sleek animated vector HUD cards directly inside the ASS track."""
+    offs = shot_offsets(ep)
+    W, H = spec.width, spec.height
+    font = spec.subtitle_font
+    rows: list[str] = []
+    base_layer = 20
+
+    for shot in ep.shots:
+        overlays = getattr(shot, "hud_overlays", None) or []
+        if not overlays:
+            continue
+        shot_off = offs[shot.id]
+        for ov in overlays:
+            t0 = max(0.0, shot_off + ov.start)
+            t1 = min(shot_off + shot.duration, t0 + max(0.4, ov.duration))
+            if t1 <= t0 + 0.1 or not ov.lines:
+                continue
+            st, en = _ts(t0), _ts(t1)
+            style = (ov.style or "alert").lower()
+            pos = (ov.position or "top").lower()
+            y_base = 170 if pos == "top" else (380 if pos == "upper" else (H // 2 - 180))
+            fade = r"\fad(160,220)"
+
+            def add_box(layer: int, x: int, y: int, w: int, h: int, color: str, *, alpha: str = "18",
+                        blur: int = 0, r: int = 22, slide: int = -28) -> None:
+                move = f"\\move({x},{y + slide},{x},{y},0,200)" if slide else f"\\pos({x},{y})"
+                rows.append(
+                    f"Dialogue: {layer},{st},{en},HUD,,0,0,0,,"
+                    f"{{\\an7{move}{fade}\\p1\\bord0\\shad0\\1c&H{color}&\\1a&H{alpha}&\\blur{blur}}}"
+                    f"{_rbox_path(w, h, r)}"
+                )
+
+            def add_txt(layer: int, x: int, y: int, text: str, size: int, color: str, *,
+                        align: int = 5, bold: bool = True, slide: int = -28) -> None:
+                move = f"\\move({x},{y + slide},{x},{y},0,200)" if slide else f"\\pos({x},{y})"
+                rows.append(
+                    f"Dialogue: {layer},{st},{en},HUD,,0,0,0,,"
+                    f"{{\\an{align}{move}{fade}\\fn{font}\\fs{size}\\b{1 if bold else 0}\\bord2\\shad1"
+                    f"\\1c&H{color}&\\3c&H100E0C&}}{_esc(text)}"
+                )
+
+            if style == "stat":
+                # Sleek game-stat bars: e.g. ["智力:92", "努力:98"]
+                card_w, card_x = 840, (W - 840) // 2
+                row_h = 84
+                card_h = 48 + len(ov.lines) * row_h
+                add_box(base_layer, card_x + 4, y_base + 12, card_w, card_h, "000000", alpha="65", blur=14, r=24)
+                add_box(base_layer + 1, card_x, y_base, card_w, card_h, "48C2F0", alpha="35", r=24)
+                add_box(base_layer + 2, card_x + 3, y_base + 3, card_w - 6, card_h - 6, "1A1510", alpha="1C", r=22)
+                for idx, raw in enumerate(ov.lines):
+                    ry = y_base + 24 + idx * row_h
+                    m = re.match(r"^([^:：]+)[:：]\s*(\d+(?:\.\d+)?)", raw.strip())
+                    if m:
+                        label, val = m.group(1).strip(), max(0.0, min(100.0, float(m.group(2))))
+                        add_txt(base_layer + 4, card_x + 44, ry + 42, label, 46, "F8F5EE", align=4)
+                        bar_x, bar_y, bar_w, bar_h = card_x + 210, ry + 24, 460, 32
+                        fill_w = max(24, int(round(bar_w * (val / 100.0))))
+                        add_box(base_layer + 3, bar_x, bar_y, bar_w, bar_h, "3A342C", alpha="25", r=14)
+                        add_box(base_layer + 4, bar_x, bar_y, fill_w, bar_h, "48D2FF", alpha="00", r=14)
+                        add_txt(base_layer + 5, card_x + card_w - 44, ry + 42, f"{int(val)}", 50, "48D2FF", align=6)
+                    else:
+                        add_txt(base_layer + 4, W // 2, ry + 42, raw, 44, "F8F5EE", align=5)
+                continue
+
+            if style == "toast":
+                # Modern dark iOS/smartphone push notification sliding down from top
+                card_w, card_x = 920, (W - 920) // 2
+                card_h = 84 + len(ov.lines) * 66
+                joined = " ".join(ov.lines)
+                dot_col = "72E068" if ("+" in joined or "＋" in joined) else "48C2F0"
+                add_box(base_layer, card_x + 4, y_base + 14, card_w, card_h, "000000", alpha="55", blur=18, r=38, slide=-120)
+                add_box(base_layer + 1, card_x, y_base, card_w, card_h, "322C28", alpha="12", r=38, slide=-120)
+                add_box(base_layer + 2, card_x + 36, y_base + 34, 28, 28, dot_col, alpha="00", r=9, slide=-120)
+                add_txt(base_layer + 3, card_x + 80, y_base + 48, "即時通知", 32, "B8B2AA", align=4, bold=False, slide=-120)
+                for idx, line in enumerate(ov.lines):
+                    col = "7AE870" if ("+" in line or "＋" in line) else ("6868FF" if ("-" in line or "－" in line) else "F8F6F2")
+                    sz = 52 if idx == 0 else 42
+                    add_txt(base_layer + 4, card_x + 44, y_base + 108 + idx * 64, line, sz, col, align=4, bold=(idx == 0), slide=-120)
+                continue
+
+            if style == "badge":
+                # Sleek semiconductor / corporate scan badge pill
+                card_w, card_x = 840, (W - 840) // 2
+                card_h = 180 if len(ov.lines) >= 2 else 120
+                add_box(base_layer, card_x + 4, y_base + 12, card_w, card_h, "000000", alpha="60", blur=16, r=24)
+                add_box(base_layer + 1, card_x, y_base, card_w, card_h, "281E14", alpha="14", r=24)
+                add_box(base_layer + 2, card_x, y_base, 14, card_h, "F0B440", alpha="00", r=6)
+                if len(ov.lines) >= 2:
+                    add_txt(base_layer + 3, card_x + 48, y_base + 62, ov.lines[0], 54, "FFFFFF", align=4, bold=True)
+                    add_txt(base_layer + 3, card_x + 48, y_base + 128, "  ".join(ov.lines[1:]), 40, "F0B440", align=4, bold=True)
+                else:
+                    add_txt(base_layer + 3, W // 2, y_base + 60, ov.lines[0], 50, "FFFFFF", align=5, bold=True)
+                continue
+
+            # Default: "alert" (crimson) or "reward" (gold) cinematic dark-glass HUD banner
+            is_alert = style == "alert" or any(k in " ".join(ov.lines) for k in ("負債", "地獄", "警告", "扣除", "鎖定"))
+            accent = "5252F0" if is_alert else "48C8F2"  # BGR crimson or luminous gold
+            pill_bg = "24183E" if is_alert else "1A2C3A"
+            card_w, card_x = 900, (W - 900) // 2
+            eyebrow = ov.lines[0] if len(ov.lines) >= 2 else ""
+            body = ov.lines[1:] if eyebrow else ov.lines
+            card_h = (96 if eyebrow else 44) + len(body) * 74 + 34
+            add_box(base_layer, card_x + 4, y_base + 14, card_w, card_h, "000000", alpha="55", blur=18, r=26)
+            add_box(base_layer + 1, card_x - 3, y_base - 3, card_w + 6, card_h + 6, accent, alpha="38", r=28)
+            add_box(base_layer + 2, card_x, y_base, card_w, card_h, "18120E", alpha="18", r=26)
+            add_box(base_layer + 3, card_x, y_base, card_w, 8, accent, alpha="00", r=4)
+            y_cur = y_base + 30
+            if eyebrow:
+                pw = min(460, max(240, int(len(eyebrow) * 44 + 70)))
+                add_box(base_layer + 4, W // 2 - pw // 2, y_cur, pw, 54, pill_bg, alpha="10", r=27)
+                add_txt(base_layer + 5, W // 2, y_cur + 27, eyebrow, 36, accent, align=5, bold=True)
+                y_cur += 74
+            for idx, line in enumerate(body):
+                is_tag = idx == len(body) - 1 and len(body) >= 2 and len(line) <= 6
+                col = accent if is_tag else "FAF8F5"
+                sz = 46 if is_tag else 52
+                add_txt(base_layer + 5, W // 2, y_cur + 36 + idx * 72, line, sz, col, align=5, bold=True)
+    return rows
+
+
+def write_ass(cues: list[Cue], spec: OutputSpec, path: Path, *, ep: Episode | None = None) -> Path:
+    per_line = min(14, max(8, (spec.width - 2 * 90) // spec.subtitle_font_size))
     head = f"""[Script Info]
 ScriptType: v4.00+
 PlayResX: {spec.width}
@@ -208,14 +357,23 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Dialogue,{spec.subtitle_font},{spec.subtitle_font_size},&H00FFFFFF,&H000000FF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,4,1,2,60,60,{spec.subtitle_margin_v},1
-Style: Caption,{spec.subtitle_font},{int(spec.subtitle_font_size * 1.1)},&H0080F0FF,&H000000FF,&H00000000,&H64000000,-1,0,0,0,100,100,2,0,1,4,1,8,60,60,{int(spec.height * 0.18)},1
+Style: Dialogue,{spec.subtitle_font},{spec.subtitle_font_size},&H00FFFFFF,&H000000FF,&H000A0806,&H78000000,-1,0,0,0,100,100,1,0,1,5,2,2,72,72,{spec.subtitle_margin_v},1
+Style: Caption,{spec.subtitle_font},{int(spec.subtitle_font_size * 1.1)},&H0080F0FF,&H000000FF,&H00000000,&H64000000,-1,0,0,0,100,100,2,0,1,4,2,8,60,60,{int(spec.height * 0.16)},1
+Style: HUD,{spec.subtitle_font},48,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
-    rows = [f"Dialogue: 0,{_ts(c.start)},{_ts(c.end)},{c.style},,0,0,0,,{wrap_cjk(_esc(c.text), per_line)}"
-            for c in cues if c.end > c.start]
+    rows = []
+    for c in cues:
+        if c.end <= c.start:
+            continue
+        wrapped = wrap_cjk(_esc(c.text), per_line)
+        if c.style == "Dialogue" and getattr(spec, "subtitle_highlight", True):
+            wrapped = _highlight_cjk(wrapped)
+        rows.append(f"Dialogue: 10,{_ts(c.start)},{_ts(c.end)},{c.style},,0,0,0,,{wrapped}")
+    if ep is not None:
+        rows.extend(_hud_ass_rows(ep, spec))
     path.write_text(head + "\n".join(rows) + "\n", encoding="utf-8")
     return path
 

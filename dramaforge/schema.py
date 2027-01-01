@@ -41,8 +41,10 @@ class OutputSpec:
     preset: str = "slow"  # x264 preset for the final encode ("veryfast" for quick previews)
     audio_bitrate: str = "192k"
     subtitle_font: str = "Noto Sans TC"
-    subtitle_font_size: int = 64
-    subtitle_margin_v: int = 520  # px from bottom: keeps lines above the app's button area
+    subtitle_font_size: int = 62
+    subtitle_margin_v: int = 240  # px from bottom: safe bottom zone without covering actor hands/chest
+    subtitle_highlight: bool = True  # highlight key numbers/amounts in warm gold on Dialogue cues
+    vo_reverb: bool = False  # subtle celestial/hall reverb on VO track (great for system voices)
     color_grade: str = "none"  # global cinema grade preset applied before subtitles
     lut_file: str | None = None  # optional relative path to a .cube 3D LUT
     film_grain: int = 0  # subtle 35mm grain (0=off; 3-5 unifies AI shots without muddying detail)
@@ -174,6 +176,16 @@ class SfxCue:
 
 
 @dataclass
+class HudOverlay:
+    """Animated on-screen HUD / notification banner overlaid directly onto a moving shot."""
+    lines: list[str]  # e.g. ["台灣伺服器", "陳志哲・家庭負債 230 萬", "地獄級"] or ["智力:92", "努力:98"]
+    style: str = "alert"  # "alert" | "reward" | "stat" | "toast" | "badge"
+    start: float = 0.2  # seconds from the start of the shot
+    duration: float = 2.4  # seconds visible on screen
+    position: str = "top"  # "top" | "upper" | "center"
+
+
+@dataclass
 class BgmSegment:
     """One BGM section spanning a contiguous range of shots (use file='silence' for a drop)."""
     file: str  # relative audio path, or "silence" for a dramatic music stop
@@ -200,6 +212,7 @@ class Shot:
     lines: list[Line] = field(default_factory=list)
     sfx: str = ""  # ambience / sound cue for the video model
     sfx_cues: list[SfxCue] = field(default_factory=list)  # post-production overlaid SFX
+    hud_overlays: list[HudOverlay] = field(default_factory=list)  # animated HUD banners overlaid on video
     keep_native_audio: bool = True  # mix the model's ambience under VO
     provider: str | None = None  # pin a provider for this shot
     resolution: str | None = None  # optional per-shot resolution override (e.g. "720p" for hero shots)
@@ -225,7 +238,8 @@ class Shot:
         d = dict(d)
         lines = [Line(**ln) for ln in d.pop("lines", [])]
         sfx_cues = [SfxCue(**c) for c in d.pop("sfx_cues", [])]
-        return Shot(lines=lines, sfx_cues=sfx_cues, **d)
+        hud_overlays = [HudOverlay(**h) for h in d.pop("hud_overlays", [])]
+        return Shot(lines=lines, sfx_cues=sfx_cues, hud_overlays=hud_overlays, **d)
 
 
 @dataclass

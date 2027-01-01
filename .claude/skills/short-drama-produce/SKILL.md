@@ -21,9 +21,10 @@ license: MIT
 
 ## 精品生成策略（先圖後片＋關鍵鏡多抽）
 
-1. **Keyframe-First（`i2v` / Frames to Video）**：
+1. **Keyframe-First（`i2v`）與首尾幀驅動（`frames2v` / First + Last Frame）**：
    - 先在 Flow 圖片模式（Nano Banana 3，0 點數）把關鍵鏡頭做成 2K 劇照首影格，存到 `refs/frames/epNN_SXX.png`，分鏡設 `"kind": "i2v"` 與 `"first_frame"`。
-   - 卡片只附該張首影格，在 Flow 選 **Frames to Video** 生成；構圖、臉孔、光影已由 2K 劇照鎖死，成功率遠高於 `ref2v`。
+   - **同場空間一次鎖齊**：同一場景的所有角度／人物先用同一批參考圖一次產出並檢查臉孔、水位、光影 100% 統一，才進入生片。
+   - **劇烈物理動作必用首尾幀**：如砸鑰匙、大幅轉身、腳步特寫變裝，同時產出 `first_frame`（動作前）與 `last_frame`（動作後結果），在 Flow 選 **Frames to Video** 雙幀鎖定，大幅提升動作張力與一致性。
 2. **Hero Shot `720p` 與多抽挑最好（抽卡思維）**：
    - 開頭前 3 秒、高潮特寫、片尾懸念在分鏡設 `"resolution": "720p"`，系統會自動在卡片標示 `720p`。
    - 關鍵鏡頭不要將就第一版：點數允許時同一鏡可抽 2–3 支，挑眼神、口型、肢體最自然的一支歸檔（或 `select`）。

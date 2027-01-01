@@ -30,6 +30,10 @@ SFX_PRESETS: dict[str, str] = {
     "glitch": "sci-fi / system-error digital stutter",
     "heartbeat": "tense double-thump low heartbeat",
     "click": "sharp UI / badge scan / shutter click",
+    "splash": "heavy metallic plunge + echoing water splash",
+    "keys": "cascading metallic key bunch clatter",
+    "footstep": "rhythmic crisp staircase running footsteps",
+    "boom": "deep cinematic trailer sub-drop + resonant tail",
 }
 
 AMBIENCE_PRESETS: dict[str, str] = {
@@ -188,6 +192,60 @@ def synthesize_preset(name: str, dst: Path) -> Path:
             env = min(1.0, t / 0.001) * math.exp(-48.0 * t)
             tick = math.sin(2 * math.pi * 2200 * t) + 0.5 * math.sin(2 * math.pi * 4400 * t)
             out.append(0.75 * env * tick)
+    elif key == "splash":
+        dur = 1.25
+        lp1 = lp2 = 0.0
+        for i in range(int(sr * dur)):
+            t = i / sr
+            plunge = math.exp(-18.0 * t) * math.sin(2 * math.pi * (140 + 280 * math.exp(-22 * t)) * t)
+            n = rng.uniform(-1.0, 1.0)
+            lp1 += 0.28 * (n - lp1)
+            lp2 += 0.07 * (n - lp2)
+            spray = math.exp(-3.4 * max(0.0, t - 0.04)) * (0.65 * (lp1 - lp2) + 0.35 * lp2) * (1.0 if t >= 0.03 else 0.0)
+            out.append(0.65 * plunge + 0.78 * spray)
+    elif key == "keys":
+        dur = 1.05
+        hits = [(0.0, 3100, 1.0), (0.07, 4250, 0.85), (0.13, 2750, 0.9), (0.21, 5100, 0.75),
+                (0.30, 3600, 0.8), (0.42, 4680, 0.65), (0.56, 3300, 0.5)]
+        for i in range(int(sr * dur)):
+            t = i / sr
+            val = 0.0
+            for st, f0, amp in hits:
+                if t >= st:
+                    lt = t - st
+                    env = min(1.0, lt / 0.002) * math.exp(-16.0 * lt)
+                    val += amp * env * (0.6 * math.sin(2 * math.pi * f0 * lt)
+                                        + 0.4 * math.sin(2 * math.pi * (f0 * 1.47) * lt))
+            out.append(0.35 * val)
+    elif key == "footstep":
+        dur = 2.60
+        steps = [0.08, 0.42, 0.76, 1.10, 1.44, 1.78, 2.12]
+        lp = 0.0
+        for i in range(int(sr * dur)):
+            t = i / sr
+            n = rng.uniform(-1.0, 1.0)
+            lp += 0.16 * (n - lp)
+            val = 0.0
+            for st in steps:
+                if st <= t <= st + 0.14:
+                    lt = t - st
+                    thud = math.exp(-36.0 * lt) * math.sin(2 * math.pi * (92 + 55 * math.exp(-40 * lt)) * lt)
+                    scuff = math.exp(-26.0 * lt) * lp
+                    val += 0.72 * thud + 0.45 * scuff
+            out.append(val)
+    elif key == "boom":
+        dur = 1.65
+        phase = 0.0
+        lp = 0.0
+        for i in range(int(sr * dur)):
+            t = i / sr
+            freq = 32.0 + 78.0 * math.exp(-9.0 * t)
+            phase += 2 * math.pi * freq / sr
+            sub = math.exp(-2.1 * t) * math.sin(phase)
+            n = rng.uniform(-1.0, 1.0)
+            lp += 0.14 * (n - lp)
+            crack = math.exp(-22.0 * t) * lp
+            out.append(0.85 * sub + 0.45 * crack)
     return _write_stereo_wav(dst, out)
 
 
